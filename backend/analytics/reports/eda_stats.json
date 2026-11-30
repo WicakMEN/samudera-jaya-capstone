@@ -1,0 +1,25 @@
+{
+  "menu_real_count": 10,
+  "menu_price_min_idr": 1000,
+  "menu_price_max_idr": 18000,
+  "menu_price_median_idr": 15000,
+  "ocr_total_files": 34,
+  "ocr_readable_count": 20,
+  "ocr_missing_count": 14,
+  "ocr_missing_pct": 41.2,
+  "single_day_revenue_n": 17,
+  "single_day_revenue_min": 174000,
+  "single_day_revenue_median": 402000,
+  "single_day_revenue_mean": 418647,
+  "single_day_revenue_max": 802000,
+  "menu_mentions_in_ocr": {
+    "Mie Yamin": 16,
+    "Mie Ayam": 12,
+    "Bakso Kuah": 12,
+    "Pangsit": 11,
+    "Bihun (Varian)": 6,
+    "Ceker": 1
+  },
+  "parsed_expenses_count": 19,
+  "parsed_expenses_total_idr": 629000
+}

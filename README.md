@@ -22,6 +22,7 @@ Repositori *monorepo* proyek Capstone **Asah 2026 led by Dicoding supported by G
 
 - **[docs/PROJECT_CONTEXT.md](./docs/PROJECT_CONTEXT.md):** Konteks proyek, arsitektur sistem, aturan *guardrails* AI, pembagian tugas 6 anggota tim, jadwal, dan rencana QA.
 - **[docs/API_CONTRACT.md](./docs/API_CONTRACT.md):** Kontrak skema REST API Node.js/Express (`/api/v1/*`) dan layanan AI FastAPI (`POST /api/v1/ai/restock-parse`) beserta contoh payload JSON.
+- **[docs/DATA_DICTIONARY.md](./docs/DATA_DICTIONARY.md):** Kamus data skema PostgreSQL, standarisasi satuan bahan baku, pemisahan data primer UMKM vs data sintetis, serta spesifikasi dataset AI & analitik.
 - **[docs/SRS_DAN_DESAIN_SISTEM_A26-CS098.pdf](./docs/SRS_DAN_DESAIN_SISTEM_A26-CS098.pdf):** Dokumen SRS lengkap berisi diagram arsitektur, alur *end-to-end*, ERD basis data, kebutuhan fungsional/non-fungsional, dan peta branch tim.
 
 ---
@@ -33,17 +34,34 @@ samudera-jaya-capstone/
 ├── docs/
 │   ├── PROJECT_CONTEXT.md                   # Pedoman konteks & guardrails tim
 │   ├── API_CONTRACT.md                      # Kontrak skema REST API & AI Service
+│   ├── DATA_DICTIONARY.md                   # Kamus data DB, dataset UMKM, & standar satuan
 │   └── SRS_DAN_DESAIN_SISTEM_A26-CS098.pdf  # Lembar SRS, diagram arsitektur, & ERD
 ├── frontend/                                # Web Katalog Publik & Dashboard (Vite + React + Tailwind)
 │   ├── src/pages/                           # CatalogPage.jsx, LoginPage.jsx, DashboardPage.jsx
 │   ├── src/services/api.js                  # Klien Axios ke Backend & AI Service
 │   └── .env.example
-├── backend/                                 # REST API Utama (Node.js + Express)
-│   ├── src/data/mockStore.js                # Mock store sementara (siap migrasi PostgreSQL)
-│   ├── src/routes/api.js                    # Endpoint /api/v1/*
+├── backend/                                 # REST API Utama, DB, & Analitik ROP (Node.js + Express)
+│   ├── analytics/                           # Pipeline Data Wrangling, EDA, Audit Dataset AI, & Notebook
+│   │   ├── data/                            # CSV bersih berlabel sumber (menu, chat WA, OCR, belanja)
+│   │   ├── reports/                         # Laporan EDA, Audit Dataset AI, & grafik PNG
+│   │   ├── eda_data_wrangling.py
+│   │   ├── audit_ai_dataset.py
+│   │   └── 01_data_wrangling_and_rop_analysis.ipynb
+│   ├── src/db/
+│   │   ├── schema.sql                       # Skema tabel relasional PostgreSQL
+│   │   └── index.js                         # Inisialisasi koneksi PostgreSQL & seeding
+│   ├── src/data/
+│   │   ├── seedData.js                      # Dataset bersih UMKM (menu real, bahan, resep, ROP)
+│   │   ├── store.js                         # Data access layer hybrid (PostgreSQL / mockStore)
+│   │   └── mockStore.js                     # Mock store fallback saat DATABASE_URL kosong
+│   ├── src/utils/
+│   │   └── ropAnalytics.js                  # Kalkulasi ROP berbasis data, tren harian, & ekspor
+│   ├── src/routes/api.js                    # Endpoint /api/v1/* & proxy AI Service
+│   ├── src/app.js                           # Factory Express app (dipakai server & test)
 │   ├── src/server.js
+│   ├── tests/                               # Pengujian otomatis API, stok, & analitik
 │   └── .env.example
-├── ai-service/                              # Layanan AI Restock & Data Science (Python + FastAPI)
+├── ai-service/                              # Layanan AI Restock (Python + FastAPI)
 │   ├── app/
 │   │   ├── main.py                          # Server FastAPI (/api/v1/ai/health & /restock-parse)
 │   │   ├── nlp_extractor.py                 # Ekstraktor entitas bahan baku & normalisasi satuan
@@ -153,9 +171,10 @@ Seluruh anggota bekerja paralel dari `main` sesuai pembagian pada **SRS**:
 | :--- | :--- | :--- |
 | `main` | Kode stabil siap integrasi & demo (*protected*, merge via Pull Request). | Seluruh Tim |
 | `feat/frontend-dashboard` | Web Katalog (WA Click-to-Chat), Dashboard Kasir, validasi form, grafik analitik, & alert ROP (`/frontend`). | Muhammad Rafie Afkar Yunansyah |
-| `feat/backend-api` | Migrasi PostgreSQL, transaksi potong stok resep, ROP alert, proxy AI, & ekspor CSV/PDF (`/backend`). | Mochamad Fahrul Rizqi |
-| `feat/ds-analytics-rop` | Pembersihan data, *data dictionary*, *train/test split*, rumus ROP & tren, serta QA Test Log (`/ai-service/data`, `/ai-service/notebooks`). | I Gede Putu Oka P. P. & Titi Alfiana Pramesti |
+| `feat/backend-api` | REST API & PostgreSQL (`/backend`), transaksi potong stok resep, ekspor CSV/PDF, pembersihan & *seed data* UMKM, *Data Dictionary*, rumus ROP berbasis data, analitik tren penjualan, serta QA Test Log. | Mochamad Fahrul Rizqi, I Gede Putu Oka P. P., & Titi Alfiana Pramesti |
 | `feat/ai-restock-fastapi` | Model NLP kustom, server FastAPI, OCR nota belanja (Gemini Vision + *fallback*), & *guardrails* lanjutan (`/ai-service/app`, `/ai-service/models`). | Haryo Wicaksono & Muhammad Faiz Adya |
+
+> **Catatan Konsolidasi Branch:** Branch `feat/ds-analytics-rop` ditiadakan; seluruh pekerjaan Data Science, analitik ROP, dan integrasi data backend dikerjakan langsung bersama tim Backend di branch `feat/backend-api`.
 
 ### Aturan Kerja Git
 1. **Sinkronisasi sebelum mulai:** `git checkout main && git pull origin main`, lalu masuk ke branch masing-masing (`git checkout <branch>`).

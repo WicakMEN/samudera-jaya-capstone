@@ -1,90 +1,48 @@
-// In-memory mock store sementara sebelum tim FS & DS menghubungkan ke PostgreSQL (Supabase/Neon).
-// Struktur data mengikuti docs/API_CONTRACT.md & docs/PROJECT_CONTEXT.md.
+// In-memory mock store saat DATABASE_URL tidak disetel.
+// Menggunakan dataset terpadu dari ./seedData.js agar 100% sinkron dengan PostgreSQL & AI Service.
 
-export const ingredients = [
-  { id: 1, name: "Mie Basah", current_stock: 4500, unit: "gram", rop: 1500, updated_at: new Date().toISOString() },
-  { id: 2, name: "Bakso", current_stock: 90, unit: "butir", rop: 30, updated_at: new Date().toISOString() },
-  { id: 3, name: "Bumbu Yamin", current_stock: 1800, unit: "gram", rop: 600, updated_at: new Date().toISOString() },
-  { id: 4, name: "Kemasan Bowl", current_stock: 22, unit: "pcs", rop: 25, updated_at: new Date().toISOString() }
-];
+import {
+  SEED_INGREDIENTS,
+  SEED_MENUS,
+  SEED_RECIPES,
+  createSeedOrders
+} from "./seedData.js";
 
-// Formula resep per 1 porsi menu
-export const recipes = {
-  1: [
-    { ingredient_id: 1, qty_per_serving: 150 },
-    { ingredient_id: 3, qty_per_serving: 30 },
-    { ingredient_id: 4, qty_per_serving: 1 }
-  ],
-  2: [
-    { ingredient_id: 1, qty_per_serving: 150 },
-    { ingredient_id: 2, qty_per_serving: 5 },
-    { ingredient_id: 3, qty_per_serving: 40 },
-    { ingredient_id: 4, qty_per_serving: 1 }
-  ],
-  3: [
-    { ingredient_id: 2, qty_per_serving: 6 },
-    { ingredient_id: 4, qty_per_serving: 1 }
-  ]
-};
+function round2(value) {
+  return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+}
 
-export const menus = [
-  {
-    id: 1,
-    name: "Mie Ayam Original",
-    category: "Makanan",
-    price: 15000,
-    description: "Mie basah kenyal dengan topping ayam kecap gurih dan sawi segar.",
-    image_url: "https://images.unsplash.com/photo-1585032226651-759b368d7246?auto=format&fit=crop&w=600&q=80"
-  },
-  {
-    id: 2,
-    name: "Bakso Yamin Spesial",
-    category: "Makanan",
-    price: 18000,
-    description: "Mie yamin manis gurih dipadukan dengan 5 butir bakso daging sapi.",
-    image_url: "https://images.unsplash.com/photo-1569718212165-3a8278d5f624?auto=format&fit=crop&w=600&q=80"
-  },
-  {
-    id: 3,
-    name: "Bakso Kuah Polos",
-    category: "Makanan",
-    price: 14000,
-    description: "6 butir bakso daging sapi dengan kuah kaldu hangat.",
-    image_url: "https://images.unsplash.com/photo-1547592166-23ac45744acd?auto=format&fit=crop&w=600&q=80"
-  }
-];
-
-export const orders = [
-  {
-    order_id: 101,
-    order_code: "ORD-20261126-101",
-    customer_name: "Siti Aminah",
-    channel: "online_katalog",
-    status: "Menunggu Konfirmasi",
-    notes: "Pedas sedang",
-    total_amount: 33000,
-    items: [
-      { menu_id: 1, menu_name: "Mie Ayam Original", quantity: 1, subtotal: 15000 },
-      { menu_id: 2, menu_name: "Bakso Yamin Spesial", quantity: 1, subtotal: 18000 }
-    ],
-    created_at: new Date(Date.now() - 1000 * 60 * 15).toISOString()
-  },
-  {
-    order_id: 100,
-    order_code: "TRX-20261126-100",
-    customer_name: "Pelanggan Kasir",
-    channel: "offline_kasir",
-    status: "Selesai",
-    notes: "Meja 2",
-    total_amount: 30000,
-    items: [
-      { menu_id: 1, menu_name: "Mie Ayam Original", quantity: 2, subtotal: 30000 }
-    ],
-    created_at: new Date(Date.now() - 1000 * 60 * 60).toISOString()
-  }
-];
-
+export const ingredients = [];
+export const recipes = {};
+export const menus = [];
+export const orders = [];
 export const stockLogs = [];
+
+export function resetMockStore(referenceNow = new Date()) {
+  const nowIso = referenceNow.toISOString();
+  ingredients.splice(
+    0,
+    ingredients.length,
+    ...SEED_INGREDIENTS.map((ing) => ({ ...ing, updated_at: nowIso }))
+  );
+
+  for (const key of Object.keys(recipes)) {
+    delete recipes[key];
+  }
+  for (const [menuId, items] of Object.entries(SEED_RECIPES)) {
+    recipes[menuId] = items.map((r) => ({ ...r }));
+  }
+
+  menus.splice(
+    0,
+    menus.length,
+    ...SEED_MENUS.map(({ data_source: _ds, ...menu }) => ({ ...menu }))
+  );
+  orders.splice(0, orders.length, ...createSeedOrders(referenceNow));
+  stockLogs.splice(0, stockLogs.length);
+}
+
+resetMockStore();
 
 export function computeMaxServings(menuId) {
   const recipe = recipes[menuId] || [];
@@ -99,20 +57,33 @@ export function computeMaxServings(menuId) {
   return minServings === Infinity ? 0 : minServings;
 }
 
-export function deductIngredientsForItems(items) {
+export function deductIngredientsForItems(items, note = "Pemotongan stok otomatis dari pesanan selesai") {
   const deducted = [];
   for (const item of items) {
     const recipe = recipes[item.menu_id] || [];
     for (const r of recipe) {
       const ing = ingredients.find((i) => i.id === r.ingredient_id);
       if (!ing) continue;
-      const qtyToDeduct = r.qty_per_serving * item.quantity;
-      ing.current_stock = Math.max(0, ing.current_stock - qtyToDeduct);
+      const qtyToDeduct = round2(r.qty_per_serving * item.quantity);
+      const previousStock = round2(ing.current_stock);
+      const newStock = round2(Math.max(0, previousStock - qtyToDeduct));
+      ing.current_stock = newStock;
       ing.updated_at = new Date().toISOString();
+
+      stockLogs.push({
+        type: "deduction",
+        source: "order",
+        ingredient_id: ing.id,
+        qty: qtyToDeduct,
+        previous_stock: previousStock,
+        new_stock: newStock,
+        notes: note,
+        at: ing.updated_at
+      });
 
       const existing = deducted.find((d) => d.ingredient_id === ing.id);
       if (existing) {
-        existing.deducted_qty += qtyToDeduct;
+        existing.deducted_qty = round2(existing.deducted_qty + qtyToDeduct);
         existing.remaining_stock = ing.current_stock;
         existing.is_low_stock = ing.current_stock <= ing.rop;
       } else {
@@ -128,6 +99,14 @@ export function deductIngredientsForItems(items) {
       }
     }
   }
-  const low_stock_alerts = deducted.filter((d) => d.is_low_stock);
+  const low_stock_alerts = deducted
+    .filter((d) => d.is_low_stock)
+    .map((d) => ({
+      ingredient_id: d.ingredient_id,
+      name: d.name,
+      remaining_stock: d.remaining_stock,
+      rop: d.rop,
+      unit: d.unit
+    }));
   return { deducted_ingredients: deducted, low_stock_alerts };
 }

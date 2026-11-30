@@ -1,5 +1,10 @@
 import { isDbEnabled, getPool } from "../db/index.js";
 import * as mock from "./mockStore.js";
+import { computeAnalyticsSummary, filterOrdersByDateRange } from "../utils/ropAnalytics.js";
+
+function round2(value) {
+  return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+}
 
 function useDb() {
   return isDbEnabled();
@@ -221,90 +226,105 @@ export async function createOfflineTransaction({ payment_method, notes, itemsRes
       created_at: new Date().toISOString()
     };
     mock.orders.unshift(newTrx);
-    // deduct
-    const deduction = mock.deductIngredientsForItems(itemsResolved);
+    const deduction = mock.deductIngredientsForItems(itemsResolved, `Transaksi kasir ${orderCode}`);
     return { order: newTrx, deduction };
   }
-  const pool = db();
-  const { nextId, code } = await nextOrderIdCode("TRX");
-  const total = itemsResolved.reduce((a, i) => a + i.subtotal, 0);
-  const res = await pool.query(
-    "INSERT INTO orders (id,order_code,customer_name,channel,payment_method,status,notes,total_amount,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW()) RETURNING *",
-    [nextId, code, "Pelanggan Kasir", "offline_kasir", payment_method, "Selesai", notes, total]
-  );
-  for (const it of itemsResolved) {
-    await pool.query(
-      "INSERT INTO order_items (order_id,menu_id,menu_name,quantity,subtotal) VALUES ($1,$2,$3,$4,$5)",
-      [nextId, it.menu_id, it.menu_name, it.quantity, it.subtotal]
-    );
-  }
-  await pool.query("SELECT setval(pg_get_serial_sequence('orders','id'), (SELECT COALESCE(MAX(id),1) FROM orders))");
-  // deduct in transaction
-  const deduction = await deductForItemsDb(itemsResolved);
-  return {
-    order: {
-      order_id: nextId,
-      order_code: code,
-      channel: "offline_kasir",
-      status: "Selesai",
-      total_amount: total,
-      items: itemsResolved,
-      created_at: res.rows[0].created_at
-    },
-    deduction
-  };
-}
-
-async function deductForItemsDb(items) {
   const pool = db();
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const recipes = await dbGetRecipes();
-    const deductedMap = new Map();
-    for (const item of items) {
-      const recs = recipes[item.menu_id] || [];
-      for (const r of recs) {
-        const ingRes = await client.query("SELECT * FROM ingredients WHERE id=$1 FOR UPDATE", [r.ingredient_id]);
-        const ing = ingRes.rows[0];
-        if (!ing) continue;
-        const qtyToDeduct = r.qty_per_serving * item.quantity;
-        const newStock = Math.max(0, Number(ing.current_stock) - qtyToDeduct);
-        await client.query("UPDATE ingredients SET current_stock=$1, updated_at=NOW() WHERE id=$2", [newStock, ing.id]);
-        const existing = deductedMap.get(ing.id);
-        if (existing) {
-          existing.deducted_qty += qtyToDeduct;
-          existing.remaining_stock = newStock;
-          existing.is_low_stock = newStock <= Number(ing.rop);
-        } else {
-          deductedMap.set(ing.id, {
-            ingredient_id: ing.id,
-            name: ing.name,
-            deducted_qty: qtyToDeduct,
-            unit: ing.unit,
-            remaining_stock: newStock,
-            rop: Number(ing.rop),
-            is_low_stock: newStock <= Number(ing.rop)
-          });
-        }
-      }
+    const maxRes = await client.query("SELECT COALESCE(MAX(id),100) AS m FROM orders");
+    const nextId = maxRes.rows[0].m + 1;
+    const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    const code = `TRX-${datePart}-${nextId}`;
+    const total = itemsResolved.reduce((a, i) => a + i.subtotal, 0);
+
+    const res = await client.query(
+      "INSERT INTO orders (id,order_code,customer_name,channel,payment_method,status,notes,total_amount,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW()) RETURNING *",
+      [nextId, code, "Pelanggan Kasir", "offline_kasir", payment_method, "Selesai", notes, total]
+    );
+    for (const it of itemsResolved) {
+      await client.query(
+        "INSERT INTO order_items (order_id,menu_id,menu_name,quantity,subtotal) VALUES ($1,$2,$3,$4,$5)",
+        [nextId, it.menu_id, it.menu_name, it.quantity, it.subtotal]
+      );
     }
+    await client.query("SELECT setval(pg_get_serial_sequence('orders','id'), (SELECT COALESCE(MAX(id),1) FROM orders))");
+    const deduction = await deductForItemsWithClient(client, itemsResolved, `Transaksi kasir ${code}`);
     await client.query("COMMIT");
-    const deducted = Array.from(deductedMap.values());
-    const low_stock_alerts = deducted.filter((d) => d.is_low_stock).map((d) => ({
-      ingredient_id: d.ingredient_id,
-      name: d.name,
-      remaining_stock: d.remaining_stock,
-      rop: d.rop,
-      unit: d.unit
-    }));
-    return { deducted_ingredients: deducted, low_stock_alerts };
+
+    return {
+      order: {
+        order_id: nextId,
+        order_code: code,
+        channel: "offline_kasir",
+        status: "Selesai",
+        total_amount: total,
+        items: itemsResolved,
+        created_at: res.rows[0].created_at
+      },
+      deduction
+    };
   } catch (e) {
     await client.query("ROLLBACK");
     throw e;
   } finally {
     client.release();
   }
+}
+
+async function deductForItemsWithClient(client, items, note = "Pemotongan stok otomatis dari pesanan selesai") {
+  const recRes = await client.query("SELECT * FROM recipes");
+  const recipes = {};
+  for (const r of recRes.rows) {
+    if (!recipes[r.menu_id]) recipes[r.menu_id] = [];
+    recipes[r.menu_id].push({ ingredient_id: r.ingredient_id, qty_per_serving: Number(r.qty_per_serving) });
+  }
+
+  const deductedMap = new Map();
+  for (const item of items) {
+    const recs = recipes[item.menu_id] || [];
+    for (const r of recs) {
+      const ingRes = await client.query("SELECT * FROM ingredients WHERE id=$1 FOR UPDATE", [r.ingredient_id]);
+      const ing = ingRes.rows[0];
+      if (!ing) continue;
+      const qtyToDeduct = round2(r.qty_per_serving * item.quantity);
+      const previousStock = round2(ing.current_stock);
+      const newStock = round2(Math.max(0, previousStock - qtyToDeduct));
+      await client.query("UPDATE ingredients SET current_stock=$1, updated_at=NOW() WHERE id=$2", [newStock, ing.id]);
+      await client.query(
+        "INSERT INTO stock_logs (type,source,ingredient_id,qty,previous_stock,new_stock,notes,at) VALUES ($1,$2,$3,$4,$5,$6,$7,NOW())",
+        ["deduction", "order", ing.id, qtyToDeduct, previousStock, newStock, note]
+      );
+      const existing = deductedMap.get(ing.id);
+      if (existing) {
+        existing.deducted_qty = round2(existing.deducted_qty + qtyToDeduct);
+        existing.remaining_stock = newStock;
+        existing.is_low_stock = newStock <= Number(ing.rop);
+      } else {
+        deductedMap.set(ing.id, {
+          ingredient_id: ing.id,
+          name: ing.name,
+          deducted_qty: qtyToDeduct,
+          unit: ing.unit,
+          remaining_stock: newStock,
+          rop: Number(ing.rop),
+          is_low_stock: newStock <= Number(ing.rop)
+        });
+      }
+    }
+  }
+  const deducted = Array.from(deductedMap.values());
+  const low_stock_alerts = deducted
+    .filter((d) => d.is_low_stock)
+    .map((d) => ({
+      ingredient_id: d.ingredient_id,
+      name: d.name,
+      remaining_stock: d.remaining_stock,
+      rop: d.rop,
+      unit: d.unit
+    }));
+  return { deducted_ingredients: deducted, low_stock_alerts };
 }
 
 export async function completeOrder(orderId, status) {
@@ -315,36 +335,61 @@ export async function completeOrder(orderId, status) {
     order.status = status;
     let deduction = { deducted_ingredients: [], low_stock_alerts: [] };
     if (status === "Selesai") {
-      deduction = mock.deductIngredientsForItems(order.items);
+      deduction = mock.deductIngredientsForItems(order.items, `Pesanan selesai ${order.order_code}`);
     }
     return { order, deduction };
   }
   const pool = db();
-  const { rows } = await pool.query("SELECT * FROM orders WHERE id=$1", [orderId]);
-  if (!rows.length) return { notFound: true };
-  const order = rows[0];
-  if (order.status === "Selesai") return { alreadyCompleted: true };
-  await pool.query("UPDATE orders SET status=$1 WHERE id=$2", [status, orderId]);
-  let deduction = { deducted_ingredients: [], low_stock_alerts: [] };
-  if (status === "Selesai") {
-    // load items
-    const itemsRes = await pool.query("SELECT * FROM order_items WHERE order_id=$1", [orderId]);
-    const items = itemsRes.rows.map((it) => ({ menu_id: it.menu_id, quantity: it.quantity }));
-    deduction = await deductForItemsDb(items);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query("SELECT * FROM orders WHERE id=$1 FOR UPDATE", [orderId]);
+    if (!rows.length) {
+      await client.query("ROLLBACK");
+      return { notFound: true };
+    }
+    const order = rows[0];
+    if (order.status === "Selesai") {
+      await client.query("ROLLBACK");
+      return { alreadyCompleted: true };
+    }
+    await client.query("UPDATE orders SET status=$1 WHERE id=$2", [status, orderId]);
+    let deduction = { deducted_ingredients: [], low_stock_alerts: [] };
+    if (status === "Selesai") {
+      const itemsRes = await client.query("SELECT * FROM order_items WHERE order_id=$1", [orderId]);
+      const items = itemsRes.rows.map((it) => ({ menu_id: it.menu_id, quantity: it.quantity }));
+      deduction = await deductForItemsWithClient(client, items, `Pesanan selesai ${order.order_code}`);
+    }
+    await client.query("COMMIT");
+    return { order: { ...order, status }, deduction };
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    client.release();
   }
-  return { order: { ...order, status }, deduction };
 }
 
 export async function restockIngredients({ source, notes, items }) {
   if (!useDb()) {
     const updated_items = [];
     for (const item of items) {
-      const qty = Number(item.quantity);
+      const qty = round2(item.quantity);
       const ing = mock.ingredients.find((i) => i.id === Number(item.ingredient_id) || i.name.toLowerCase() === String(item.name || "").toLowerCase());
       if (!ing) return { notFound: true, message: "Bahan baku tidak ditemukan" };
-      ing.current_stock += qty;
+      const previousStock = round2(ing.current_stock);
+      ing.current_stock = round2(previousStock + qty);
       ing.updated_at = new Date().toISOString();
-      mock.stockLogs.push({ type: "restock", source, ingredient_id: ing.id, qty, notes, at: ing.updated_at });
+      mock.stockLogs.push({
+        type: "restock",
+        source,
+        ingredient_id: ing.id,
+        qty,
+        previous_stock: previousStock,
+        new_stock: ing.current_stock,
+        notes,
+        at: ing.updated_at
+      });
       updated_items.push({
         ingredient_id: ing.id,
         name: ing.name,
@@ -359,18 +404,23 @@ export async function restockIngredients({ source, notes, items }) {
   const pool = db();
   const updated_items = [];
   for (const item of items) {
-    const qty = Number(item.quantity);
-    let ingRes = await pool.query("SELECT * FROM ingredients WHERE id=$1", [Number(item.ingredient_id)]);
+    const qty = round2(item.quantity);
+    const parsedIngId = Number(item.ingredient_id);
+    let ingRes = { rows: [] };
+    if (Number.isInteger(parsedIngId) && parsedIngId > 0) {
+      ingRes = await pool.query("SELECT * FROM ingredients WHERE id=$1", [parsedIngId]);
+    }
     if (!ingRes.rows.length && item.name) {
-      ingRes = await pool.query("SELECT * FROM ingredients WHERE LOWER(name)=LOWER($1)", [item.name]);
+      ingRes = await pool.query("SELECT * FROM ingredients WHERE LOWER(name)=LOWER($1)", [String(item.name).trim()]);
     }
     if (!ingRes.rows.length) return { notFound: true };
     const ing = ingRes.rows[0];
-    const newStock = Number(ing.current_stock) + qty;
+    const previousStock = round2(ing.current_stock);
+    const newStock = round2(previousStock + qty);
     await pool.query("UPDATE ingredients SET current_stock=$1, updated_at=NOW() WHERE id=$2", [newStock, ing.id]);
     await pool.query(
-      "INSERT INTO stock_logs (type,source,ingredient_id,qty,notes,at) VALUES ($1,$2,$3,$4,$5,NOW())",
-      ["restock", source, ing.id, qty, notes]
+      "INSERT INTO stock_logs (type,source,ingredient_id,qty,previous_stock,new_stock,notes,at) VALUES ($1,$2,$3,$4,$5,$6,$7,NOW())",
+      ["restock", source, ing.id, qty, previousStock, newStock, notes]
     );
     updated_items.push({
       ingredient_id: ing.id,
@@ -385,81 +435,47 @@ export async function restockIngredients({ source, notes, items }) {
 }
 
 export async function adjustIngredient(id, newStock, reason) {
+  const roundedNewStock = round2(newStock);
   if (!useDb()) {
     const ing = mock.ingredients.find((i) => i.id === Number(id));
     if (!ing) return { notFound: true };
-    const previous_stock = ing.current_stock;
-    ing.current_stock = newStock;
+    const previous_stock = round2(ing.current_stock);
+    ing.current_stock = roundedNewStock;
     ing.updated_at = new Date().toISOString();
-    mock.stockLogs.push({ type: "adjustment", ingredient_id: ing.id, previous_stock, new_stock: newStock, reason, at: ing.updated_at });
-    return { ingredient: ing, previous_stock };
+    mock.stockLogs.push({
+      type: "adjustment",
+      source: "manual_adjustment",
+      ingredient_id: ing.id,
+      previous_stock,
+      new_stock: roundedNewStock,
+      reason,
+      at: ing.updated_at
+    });
+    return { ingredient: ing, previous_stock, new_stock: roundedNewStock };
   }
   const pool = db();
   const { rows } = await pool.query("SELECT * FROM ingredients WHERE id=$1", [Number(id)]);
   if (!rows.length) return { notFound: true };
   const ing = rows[0];
-  const previous_stock = Number(ing.current_stock);
-  await pool.query("UPDATE ingredients SET current_stock=$1, updated_at=NOW() WHERE id=$2", [newStock, id]);
+  const previous_stock = round2(ing.current_stock);
+  await pool.query("UPDATE ingredients SET current_stock=$1, updated_at=NOW() WHERE id=$2", [roundedNewStock, id]);
   await pool.query(
-    "INSERT INTO stock_logs (type,ingredient_id,previous_stock,new_stock,reason,at) VALUES ($1,$2,$3,$4,$5,NOW())",
-    ["adjustment", id, previous_stock, newStock, reason]
+    "INSERT INTO stock_logs (type,source,ingredient_id,previous_stock,new_stock,reason,at) VALUES ($1,$2,$3,$4,$5,$6,NOW())",
+    ["adjustment", "manual_adjustment", id, previous_stock, roundedNewStock, reason]
   );
-  return { previous_stock, new_stock: newStock };
+  return { previous_stock, new_stock: roundedNewStock };
 }
 
-export async function getAnalyticsSummary() {
-  const orders = await getOrders();
-  const completedOrders = orders.filter((o) => o.status === "Selesai");
-  const ingredients = await getIngredients();
-  if (completedOrders.length === 0) {
-    return {
-      is_empty: true,
-      total_revenue: 0,
-      total_orders: 0,
-      daily_sales_trend: [],
-      top_menus: [],
-      restock_recommendations: []
-    };
-  }
-  let total_revenue = 0;
-  const dailyMap = new Map();
-  const menuMap = new Map();
-  for (const ord of completedOrders) {
-    total_revenue += ord.total_amount;
-    const dateKey = String(ord.created_at).slice(0, 10);
-    const curDay = dailyMap.get(dateKey) || { date: dateKey, revenue: 0, orders: 0 };
-    curDay.revenue += ord.total_amount;
-    curDay.orders += 1;
-    dailyMap.set(dateKey, curDay);
-    for (const item of ord.items) {
-      const curMenu = menuMap.get(item.menu_id) || { menu_id: item.menu_id, name: item.menu_name, total_sold: 0 };
-      curMenu.total_sold += item.quantity;
-      menuMap.set(item.menu_id, curMenu);
-    }
-  }
-  const restock_recommendations = ingredients
-    .filter((i) => i.current_stock <= i.rop)
-    .map((i) => ({
-      ingredient_id: i.id,
-      name: i.name,
-      current_stock: i.current_stock,
-      rop: i.rop,
-      recommended_buy_qty: Math.max(i.rop * 2 - i.current_stock, i.rop),
-      unit: i.unit,
-      priority: i.current_stock <= i.rop * 0.5 ? "high" : "medium"
-    }));
-  return {
-    is_empty: false,
-    total_revenue,
-    total_orders: completedOrders.length,
-    daily_sales_trend: Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date)),
-    top_menus: Array.from(menuMap.values()).sort((a, b) => b.total_sold - a.total_sold),
-    restock_recommendations
-  };
+export async function getAnalyticsSummary(days = 7) {
+  const [orders, ingredients, recipes] = await Promise.all([
+    getOrders(),
+    getIngredients(),
+    getRecipes()
+  ]);
+  return computeAnalyticsSummary({ orders, ingredients, recipes, days });
 }
 
-export async function getSalesExportRows() {
-  const orders = await getOrders();
-  const completedOrders = orders.filter((o) => o.status === "Selesai");
-  return completedOrders;
+export async function getSalesExportRows({ startDate, endDate } = {}) {
+  const orders = await getOrders("Selesai");
+  return filterOrdersByDateRange(orders, { startDate, endDate });
 }
