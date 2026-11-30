@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import apiRouter from "./routes/api.js";
+import { initDb } from "./db/index.js";
 
 dotenv.config();
 
@@ -17,6 +18,14 @@ app.use(express.json());
 
 app.use("/api/v1", apiRouter);
 
-app.listen(PORT, () => {
-  console.log(`[Samudera Jaya Backend] berjalan di http://localhost:${PORT}/api/v1`);
-});
+initDb()
+  .then((enabled) => {
+    console.log(`[Samudera Jaya Backend] Database mode: ${enabled ? "PostgreSQL" : "in-memory mock"}`);
+    app.listen(PORT, () => {
+      console.log(`[Samudera Jaya Backend] berjalan di http://localhost:${PORT}/api/v1`);
+    });
+  })
+  .catch((err) => {
+    console.error("[Samudera Jaya Backend] Gagal inisialisasi database:", err);
+    process.exit(1);
+  });
