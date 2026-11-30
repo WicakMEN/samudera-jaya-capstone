@@ -1,263 +1,272 @@
-import { useEffect, useState } from "react";
-import { ShoppingBag, MessageCircle, Plus, Minus, Store, CheckCircle2, AlertCircle } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertCircle, SearchX, ShoppingBag } from "lucide-react";
 import { fetchMenus, createOrder } from "../services/api";
+import { formatRupiah } from "../utils/format";
+import CatalogHeader from "../components/catalog/CatalogHeader";
+import CatalogFilterSidebar, {
+  EMPTY_FILTERS,
+  PRICE_RANGES,
+  isFilterActive
+} from "../components/catalog/CatalogFilterSidebar";
+import MenuCard from "../components/catalog/MenuCard";
+import CartDrawer from "../components/catalog/CartDrawer";
 
 export default function CatalogPage() {
   const [menus, setMenus] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+
+  const [search, setSearch] = useState("");
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
+
   const [cart, setCart] = useState({});
+  const [cartOpen, setCartOpen] = useState(false);
   const [customerName, setCustomerName] = useState("");
   const [notes, setNotes] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [errors, setErrors] = useState({});
+  const [submitError, setSubmitError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState("");
   const [orderResult, setOrderResult] = useState(null);
 
-  useEffect(() => {
-    loadMenus();
-  }, []);
-
-  async function loadMenus() {
+  const loadMenus = useCallback(async () => {
     try {
       setLoading(true);
-      const data = await fetchMenus();
-      setMenus(data);
+      setLoadError("");
+      setMenus(await fetchMenus());
     } catch {
-      setError("Gagal memuat daftar menu. Pastikan server backend berjalan.");
+      setLoadError("Daftar menu belum bisa dimuat. Periksa koneksi internet Anda, lalu coba lagi.");
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
-  function updateQty(menuId, delta, maxAvailable) {
-    setCart((prev) => {
-      const current = prev[menuId] || 0;
-      const next = Math.max(0, Math.min(maxAvailable, current + delta));
-      if (next === 0) {
-        const copy = { ...prev };
-        delete copy[menuId];
-        return copy;
-      }
-      return { ...prev, [menuId]: next };
+  useEffect(() => {
+    loadMenus();
+  }, [loadMenus]);
+
+  const categories = useMemo(() => [...new Set(menus.map((m) => m.category).filter(Boolean))], [menus]);
+
+  const visibleMenus = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const range = PRICE_RANGES.find((r) => r.id === filters.price) || PRICE_RANGES[0];
+    return menus.filter((m) => {
+      if (q && !`${m.name} ${m.description || ""}`.toLowerCase().includes(q)) return false;
+      if (filters.categories.length > 0 && !filters.categories.includes(m.category)) return false;
+      if (filters.onlyAvailable && !m.is_available) return false;
+      return range.test(m.price);
     });
+  }, [menus, search, filters]);
+
+  const changeQty = useCallback((menu, delta) => {
+    setCart((prev) => {
+      const next = Math.max(0, Math.min(menu.max_servings_available, (prev[menu.id] || 0) + delta));
+      const copy = { ...prev };
+      if (next === 0) delete copy[menu.id];
+      else copy[menu.id] = next;
+      return copy;
+    });
+  }, []);
+
+  const removeItem = useCallback((menu) => {
+    setCart((prev) => {
+      const copy = { ...prev };
+      delete copy[menu.id];
+      return copy;
+    });
+  }, []);
+
+  const cartItems = useMemo(
+    () =>
+      Object.entries(cart)
+        .map(([id, quantity]) => ({ menu: menus.find((m) => m.id === Number(id)), quantity }))
+        .filter((i) => i.menu),
+    [cart, menus]
+  );
+  const cartCount = cartItems.reduce((s, i) => s + i.quantity, 0);
+  const totalAmount = cartItems.reduce((s, i) => s + i.menu.price * i.quantity, 0);
+
+  const closeCart = useCallback(() => setCartOpen(false), []);
+
+  function validate() {
+    const next = {};
+    if (customerName.trim().length < 2) next.customerName = "Nama pemesan wajib diisi, minimal 2 karakter.";
+    if (notes.length > 200) next.notes = "Catatan maksimal 200 karakter.";
+    setErrors(next);
+    return Object.keys(next).length === 0;
   }
 
-  const cartItems = Object.entries(cart).map(([menuId, quantity]) => {
-    const menu = menus.find((m) => m.id === Number(menuId));
-    return { menu, quantity };
-  });
-
-  const totalAmount = cartItems.reduce((sum, item) => sum + (item.menu?.price || 0) * item.quantity, 0);
-
-  async function handleCheckout(e) {
+  async function handleSubmit(e) {
     e.preventDefault();
-    setError("");
+    setSubmitError("");
     if (cartItems.length === 0) {
-      setError("Pilih minimal 1 menu sebelum memesan.");
+      setSubmitError("Pilih minimal 1 menu sebelum membuat pesanan.");
       return;
     }
+    if (!validate()) return;
 
     try {
       setSubmitting(true);
-      const payload = {
-        customer_name: customerName.trim() || "Pelanggan",
+      const result = await createOrder({
+        customer_name: customerName.trim(),
         notes: notes.trim(),
         items: cartItems.map((i) => ({ menu_id: i.menu.id, quantity: i.quantity }))
-      };
-      const result = await createOrder(payload);
+      });
       setOrderResult(result);
       setCart({});
       setCustomerName("");
       setNotes("");
+      setErrors({});
+      loadMenus();
     } catch (err) {
-      setError(err.response?.data?.error?.message || "Gagal membuat pesanan.");
+      setSubmitError(
+        err.response?.data?.error?.message || "Pesanan belum berhasil dikirim. Coba lagi beberapa saat lagi."
+      );
     } finally {
       setSubmitting(false);
     }
   }
 
+  const showCartBar = cartCount > 0 || Boolean(orderResult);
+
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
-        <div className="max-w-6xl mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center font-bold">
-              <Store className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="text-lg font-bold text-slate-900">Samudera Jaya</h1>
-              <p className="text-xs text-slate-500">Mie Ayam & Bakso Yamin — Katalog Pemesanan Online</p>
-            </div>
+    <div className="min-h-screen bg-[#FAFAFA]">
+      <CatalogHeader
+        search={search}
+        onSearch={setSearch}
+        cartCount={cartCount}
+        onOpenCart={() => setCartOpen(true)}
+        categories={categories}
+        activeCategories={filters.categories}
+        onToggleCategory={(c) =>
+          setFilters((f) => ({
+            ...f,
+            categories: f.categories.includes(c) ? f.categories.filter((x) => x !== c) : [...f.categories, c]
+          }))
+        }
+        onClearCategories={() => setFilters((f) => ({ ...f, categories: [] }))}
+        onlyAvailable={filters.onlyAvailable}
+        onToggleAvailable={() => setFilters((f) => ({ ...f, onlyAvailable: !f.onlyAvailable }))}
+      />
+
+      <main className="max-w-6xl mx-auto px-4 pt-5 pb-28 lg:pt-8 lg:pb-12 lg:grid lg:grid-cols-[260px_1fr] lg:gap-8">
+        <CatalogFilterSidebar
+          categories={categories}
+          filters={filters}
+          onChange={setFilters}
+          className="hidden lg:block self-start sticky top-24"
+        />
+
+        <section aria-labelledby="menu-heading">
+          <div className="flex items-end justify-between mb-4">
+            <h1 id="menu-heading" className="text-[22px] leading-7 font-semibold">
+              Menu Samudera Jaya
+            </h1>
+            {!loading && !loadError && (
+              <p className="text-sm text-[#525252]" aria-live="polite">
+                {visibleMenus.length} menu
+              </p>
+            )}
           </div>
-          <span className="text-xs font-medium px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-            Buka Hari Ini
-          </span>
-        </div>
-      </header>
-
-      <main className="max-w-6xl mx-auto px-4 py-8 grid grid-cols-1 lg:grid-cols-3 gap-8">
-        <section className="lg:col-span-2 space-y-4">
-          <h2 className="text-xl font-bold text-slate-900">Daftar Menu</h2>
-
-          {error && (
-            <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
 
           {loading ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {[1, 2, 3].map((n) => (
-                <div key={n} className="h-64 rounded-2xl bg-slate-200 animate-pulse" />
-              ))}
+            <div role="status" aria-live="polite">
+              <p className="text-sm text-[#525252] mb-3">Memuat daftar menu...</p>
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                {[1, 2, 3].map((n) => (
+                  <div key={n} className="h-32 sm:h-72 rounded-xl bg-[#E5E5E5] animate-pulse" />
+                ))}
+              </div>
+            </div>
+          ) : loadError ? (
+            <div role="alert" className="rounded-xl bg-white shadow-fd-sm p-8 text-center space-y-3">
+              <AlertCircle className="w-8 h-8 mx-auto text-[#B91C1C]" aria-hidden="true" />
+              <p className="font-semibold">{loadError}</p>
+              <button
+                type="button"
+                onClick={loadMenus}
+                className="min-h-[44px] px-6 rounded-full bg-[#DC2626] text-white text-sm font-semibold hover:bg-[#B91C1C]"
+              >
+                Coba Lagi
+              </button>
+            </div>
+          ) : menus.length === 0 ? (
+            <div className="rounded-xl bg-white shadow-fd-sm p-8 text-center space-y-1">
+              <p className="font-semibold">Belum ada menu yang dijual</p>
+              <p className="text-sm text-[#525252]">Daftar menu akan muncul di sini setelah pemilik menambahkannya.</p>
+            </div>
+          ) : visibleMenus.length === 0 ? (
+            <div className="rounded-xl bg-white shadow-fd-sm p-8 text-center space-y-3">
+              <SearchX className="w-8 h-8 mx-auto text-[#525252]" aria-hidden="true" />
+              <p className="font-semibold">Tidak ada menu yang cocok</p>
+              <p className="text-sm text-[#525252]">Ubah kata kunci pencarian atau longgarkan filter.</p>
+              {(isFilterActive(filters) || search) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilters(EMPTY_FILTERS);
+                    setSearch("");
+                  }}
+                  className="min-h-[44px] px-6 rounded-full bg-[#DC2626] text-white text-sm font-semibold hover:bg-[#B91C1C]"
+                >
+                  Reset Filter
+                </button>
+              )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {menus.map((menu) => {
-                const qty = cart[menu.id] || 0;
-                return (
-                  <div
-                    key={menu.id}
-                    className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm flex flex-col"
-                  >
-                    <img src={menu.image_url} alt={menu.name} className="h-40 w-full object-cover" />
-                    <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                      <div>
-                        <div className="flex items-start justify-between gap-2">
-                          <h3 className="font-semibold text-slate-900">{menu.name}</h3>
-                          <span
-                            className={`text-xs px-2 py-0.5 rounded-full font-medium ${
-                              menu.is_available
-                                ? "bg-emerald-50 text-emerald-700"
-                                : "bg-red-50 text-red-700"
-                            }`}
-                          >
-                            {menu.is_available ? `Stok: ${menu.max_servings_available}` : "Habis"}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-500 mt-1">{menu.description}</p>
-                      </div>
-
-                      <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                        <span className="font-bold text-amber-600">
-                          Rp{menu.price.toLocaleString("id-ID")}
-                        </span>
-
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => updateQty(menu.id, -1, menu.max_servings_available)}
-                            disabled={qty === 0}
-                            className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center hover:bg-slate-100 disabled:opacity-40"
-                          >
-                            <Minus className="w-4 h-4" />
-                          </button>
-                          <span className="w-6 text-center text-sm font-semibold">{qty}</span>
-                          <button
-                            type="button"
-                            onClick={() => updateQty(menu.id, 1, menu.max_servings_available)}
-                            disabled={!menu.is_available || qty >= menu.max_servings_available}
-                            className="w-8 h-8 rounded-lg bg-amber-500 text-white flex items-center justify-center hover:bg-amber-600 disabled:opacity-40"
-                          >
-                            <Plus className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {visibleMenus.map((menu, idx) => (
+                <MenuCard
+                  key={menu.id}
+                  menu={menu}
+                  qty={cart[menu.id] || 0}
+                  onChangeQty={changeQty}
+                  priority={idx < 2}
+                />
+              ))}
             </div>
           )}
         </section>
-
-        <aside className="space-y-4">
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm sticky top-24">
-            <div className="flex items-center gap-2 mb-4">
-              <ShoppingBag className="w-5 h-5 text-amber-500" />
-              <h2 className="text-lg font-bold">Ringkasan Pesanan</h2>
-            </div>
-
-            {orderResult && (
-              <div className="mb-4 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-2">
-                <div className="flex items-center gap-2 font-semibold text-sm">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  Pesanan {orderResult.order_code} tercatat!
-                </div>
-                <p className="text-xs text-emerald-800">
-                  Klik tombol di bawah untuk mengirim rincian pesanan ke WhatsApp pemilik agar segera diproses.
-                </p>
-                <a
-                  href={orderResult.whatsapp_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center justify-center gap-2 w-full py-2 px-3 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  Lanjut ke WhatsApp Pemilik
-                </a>
-              </div>
-            )}
-
-            <form onSubmit={handleCheckout} className="space-y-4">
-              {cartItems.length === 0 ? (
-                <p className="text-sm text-slate-400 py-6 text-center border border-dashed border-slate-200 rounded-xl">
-                  Belum ada menu yang dipilih.
-                </p>
-              ) : (
-                <ul className="divide-y divide-slate-100 text-sm">
-                  {cartItems.map(({ menu, quantity }) => (
-                    <li key={menu.id} className="py-2 flex justify-between">
-                      <span>
-                        {menu.name} <span className="text-slate-400">x{quantity}</span>
-                      </span>
-                      <span className="font-medium">
-                        Rp{(menu.price * quantity).toLocaleString("id-ID")}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              <div className="flex justify-between font-bold text-base pt-2 border-t border-slate-200">
-                <span>Total</span>
-                <span className="text-amber-600">Rp{totalAmount.toLocaleString("id-ID")}</span>
-              </div>
-
-              <div className="space-y-2">
-                <label className="block text-xs font-medium text-slate-700">Nama Pemesan</label>
-                <input
-                  type="text"
-                  value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="Contoh: Budi"
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-500"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="block text-xs font-medium text-slate-700">Catatan (Opsional)</label>
-                <textarea
-                  rows={2}
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Contoh: Tidak pakai seledri"
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-500"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={submitting || cartItems.length === 0}
-                className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 text-white font-semibold text-sm hover:bg-emerald-700 disabled:opacity-50 flex items-center justify-center gap-2 transition"
-              >
-                <MessageCircle className="w-4 h-4" />
-                {submitting ? "Memproses..." : "Pesan via WhatsApp"}
-              </button>
-            </form>
-          </div>
-        </aside>
       </main>
+
+      {showCartBar && !cartOpen && (
+        <div className="fixed inset-x-0 bottom-0 z-30 p-3 lg:inset-x-auto lg:right-6 lg:bottom-6 lg:p-0">
+          <button
+            type="button"
+            onClick={() => setCartOpen(true)}
+            className="w-full lg:w-auto min-h-[56px] px-5 rounded-full bg-[#DC2626] text-white shadow-fd-lg hover:bg-[#B91C1C] flex items-center justify-between gap-6"
+          >
+            <span className="flex items-center gap-2 font-semibold">
+              <ShoppingBag className="w-5 h-5" aria-hidden="true" />
+              {orderResult && cartCount === 0 ? "Lihat Pesanan" : `${cartCount} item`}
+            </span>
+            <span className="font-bold">
+              {orderResult && cartCount === 0 ? orderResult.order_code : formatRupiah(totalAmount)}
+            </span>
+          </button>
+        </div>
+      )}
+
+      <CartDrawer
+        open={cartOpen}
+        onClose={closeCart}
+        cartItems={cartItems}
+        onChangeQty={changeQty}
+        onRemove={removeItem}
+        totalAmount={totalAmount}
+        customerName={customerName}
+        onCustomerName={setCustomerName}
+        notes={notes}
+        onNotes={setNotes}
+        errors={errors}
+        submitError={submitError}
+        submitting={submitting}
+        onSubmit={handleSubmit}
+        orderResult={orderResult}
+        onOrderAgain={() => {
+          setOrderResult(null);
+          setCartOpen(false);
+        }}
+      />
     </div>
   );
 }
