@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, SearchX, ShoppingBag } from "lucide-react";
+import { AlertCircle, Clock, SearchX, ShoppingBag } from "lucide-react";
 import { fetchMenus, createOrder } from "../services/api";
-import { formatRupiah } from "../utils/format";
+import { formatRupiah, getStoreStatus } from "../utils/format";
 import CatalogHeader from "../components/catalog/CatalogHeader";
 import CatalogFilterSidebar, {
   EMPTY_FILTERS,
@@ -15,6 +15,7 @@ export default function CatalogPage() {
   const [menus, setMenus] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [storeStatus, setStoreStatus] = useState(() => getStoreStatus());
 
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState(EMPTY_FILTERS);
@@ -44,6 +45,30 @@ export default function CatalogPage() {
     loadMenus();
   }, [loadMenus]);
 
+  useEffect(() => {
+    const timer = setInterval(() => setStoreStatus(getStoreStatus()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (menus.length === 0) return;
+    setCart((prev) => {
+      let changed = false;
+      const next = {};
+      for (const [id, qty] of Object.entries(prev)) {
+        const menu = menus.find((m) => m.id === Number(id));
+        if (!menu || !menu.is_available || menu.max_servings_available <= 0) {
+          changed = true;
+          continue;
+        }
+        const clamped = Math.min(qty, menu.max_servings_available);
+        if (clamped !== qty) changed = true;
+        if (clamped > 0) next[id] = clamped;
+      }
+      return changed ? next : prev;
+    });
+  }, [menus]);
+
   const categories = useMemo(() => [...new Set(menus.map((m) => m.category).filter(Boolean))], [menus]);
 
   const visibleMenus = useMemo(() => {
@@ -58,8 +83,10 @@ export default function CatalogPage() {
   }, [menus, search, filters]);
 
   const changeQty = useCallback((menu, delta) => {
+    if (delta > 0 && !getStoreStatus().isOpen) return;
     setCart((prev) => {
-      const next = Math.max(0, Math.min(menu.max_servings_available, (prev[menu.id] || 0) + delta));
+      const max = Math.max(0, Number(menu.max_servings_available || 0));
+      const next = Math.max(0, Math.min(max, (prev[menu.id] || 0) + delta));
       const copy = { ...prev };
       if (next === 0) delete copy[menu.id];
       else copy[menu.id] = next;
@@ -98,8 +125,25 @@ export default function CatalogPage() {
   async function handleSubmit(e) {
     e.preventDefault();
     setSubmitError("");
+    const currentStore = getStoreStatus();
+    setStoreStatus(currentStore);
+    if (!currentStore.isOpen) {
+      setSubmitError(currentStore.closedMessage);
+      return;
+    }
     if (cartItems.length === 0) {
       setSubmitError("Pilih minimal 1 menu sebelum membuat pesanan.");
+      return;
+    }
+    const unavailableItem = cartItems.find(
+      (i) => !i.menu.is_available || i.menu.max_servings_available <= 0 || i.quantity > i.menu.max_servings_available
+    );
+    if (unavailableItem) {
+      setSubmitError(
+        unavailableItem.menu.max_servings_available <= 0
+          ? `Stok ${unavailableItem.menu.name} sudah habis.`
+          : `Stok ${unavailableItem.menu.name} hanya tersisa ${unavailableItem.menu.max_servings_available} porsi.`
+      );
       return;
     }
     if (!validate()) return;
@@ -133,6 +177,7 @@ export default function CatalogPage() {
       <CatalogHeader
         search={search}
         onSearch={setSearch}
+        storeStatus={storeStatus}
         cartCount={cartCount}
         onOpenCart={() => setCartOpen(true)}
         categories={categories}
@@ -157,6 +202,21 @@ export default function CatalogPage() {
         />
 
         <section aria-labelledby="menu-heading">
+          {!storeStatus.isOpen && (
+            <div
+              role="status"
+              className="mb-4 rounded-xl bg-[#FEF3C7] border border-[#F59E0B]/40 text-[#92400E] p-4 flex items-start gap-3"
+            >
+              <Clock className="w-5 h-5 mt-0.5 shrink-0" aria-hidden="true" />
+              <div className="text-sm">
+                <p className="font-semibold">Warung sedang tutup ({storeStatus.scheduleText})</p>
+                <p className="mt-0.5">
+                  Anda tetap dapat melihat daftar menu. Pemesanan dibuka kembali pukul {storeStatus.openTime} WIB.
+                </p>
+              </div>
+            </div>
+          )}
+
           <div className="flex items-end justify-between mb-4">
             <h1 id="menu-heading" className="text-[22px] leading-7 font-semibold">
               Menu Samudera Jaya
@@ -221,6 +281,7 @@ export default function CatalogPage() {
                   qty={cart[menu.id] || 0}
                   onChangeQty={changeQty}
                   priority={idx < 2}
+                  storeClosed={!storeStatus.isOpen}
                 />
               ))}
             </div>
@@ -249,14 +310,21 @@ export default function CatalogPage() {
       <CartDrawer
         open={cartOpen}
         onClose={closeCart}
+        storeStatus={storeStatus}
         cartItems={cartItems}
         onChangeQty={changeQty}
         onRemove={removeItem}
         totalAmount={totalAmount}
         customerName={customerName}
-        onCustomerName={setCustomerName}
+        onCustomerName={(val) => {
+          setCustomerName(val);
+          if (errors.customerName) setErrors((prev) => ({ ...prev, customerName: "" }));
+        }}
         notes={notes}
-        onNotes={setNotes}
+        onNotes={(val) => {
+          setNotes(val);
+          if (errors.notes) setErrors((prev) => ({ ...prev, notes: "" }));
+        }}
         errors={errors}
         submitError={submitError}
         submitting={submitting}

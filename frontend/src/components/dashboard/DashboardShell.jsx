@@ -16,6 +16,7 @@ import {
   X
 } from "lucide-react";
 import BrandWordmark from "../ui/BrandWordmark";
+import { getStockStatus } from "../../utils/format";
 
 export const NAV_GROUPS = [
   {
@@ -67,6 +68,9 @@ export default function DashboardShell({
   }, [activeTab]);
 
   const countFor = (item) => (item.badge === "pending" ? counts.pending : item.badge === "low" ? counts.low : 0);
+  const outOfStock = lowStockAlerts.filter((a) => getStockStatus(a).key === "out");
+  const thinStock = lowStockAlerts.filter((a) => getStockStatus(a).key !== "out");
+  const formatAlertItem = (a) => `${a.name} (${a.current_stock ?? a.remaining_stock ?? 0} ${a.unit})`;
 
   return (
     <div className="min-h-screen bg-[#FAFAFA] lg:flex">
@@ -208,14 +212,22 @@ export default function DashboardShell({
             <div role="alert" className="rounded-xl bg-[#FEE2E2] text-[#B91C1C] p-4 flex flex-col sm:flex-row sm:items-center gap-3">
               <div className="flex items-start gap-3 flex-1 min-w-0">
                 <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
-                <div className="text-sm">
-                  <p className="font-bold">Stok menipis, sudah sampai batas ROP atau di bawahnya</p>
-                  <p className="mt-0.5">
-                    {lowStockAlerts
-                      .map((a) => `${a.name} (${a.current_stock ?? a.remaining_stock} ${a.unit})`)
-                      .join(", ")}
-                    .
+                <div className="text-sm space-y-0.5">
+                  <p className="font-bold">
+                    {outOfStock.length > 0
+                      ? "Ada bahan baku yang habis dan perlu segera di-restock"
+                      : "Stok menipis, sudah sampai batas ROP atau di bawahnya"}
                   </p>
+                  {outOfStock.length > 0 && (
+                    <p>
+                      <span className="font-semibold">Habis (0):</span> {outOfStock.map(formatAlertItem).join(", ")}.
+                    </p>
+                  )}
+                  {thinStock.length > 0 && (
+                    <p>
+                      <span className="font-semibold">Stok tipis:</span> {thinStock.map(formatAlertItem).join(", ")}.
+                    </p>
+                  )}
                 </div>
               </div>
               {activeTab !== "inventaris" && (

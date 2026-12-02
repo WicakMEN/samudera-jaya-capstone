@@ -1,7 +1,7 @@
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { Download } from "lucide-react";
+import { AlertCircle, Download } from "lucide-react";
 import { getExportCsvUrl } from "../../services/api";
-import { formatRupiah, formatShortDate } from "../../utils/format";
+import { formatRupiah, formatShortDate, getStockStatus } from "../../utils/format";
 import StatusChip from "../ui/StatusChip";
 
 const RANGES = [7, 14, 30];
@@ -18,9 +18,15 @@ function TrendTooltip({ active, payload, label }) {
   );
 }
 
-export default function AnalyticsTab({ analytics, loading, days, onChangeDays, onGoCashier, onRestockNow }) {
-  const empty = !analytics || analytics.is_empty;
-  const top = analytics?.top_menus?.[0];
+export default function AnalyticsTab({ analytics, loading, error, days, onChangeDays, onRetry, onGoCashier, onRestockNow }) {
+  const dailyTrend = Array.isArray(analytics?.daily_sales_trend) ? analytics.daily_sales_trend : [];
+  const topMenus = Array.isArray(analytics?.top_menus) ? analytics.top_menus : [];
+  const recommendations = Array.isArray(analytics?.restock_recommendations) ? analytics.restock_recommendations : [];
+  const empty =
+    !analytics ||
+    analytics.is_empty ||
+    (Number(analytics.total_orders || 0) === 0 && dailyTrend.length === 0);
+  const top = topMenus[0];
 
   return (
     <div className="space-y-6">
@@ -64,6 +70,20 @@ export default function AnalyticsTab({ analytics, loading, days, onChangeDays, o
             ))}
           </div>
         </div>
+      ) : error && !analytics ? (
+        <div role="alert" className="bg-white rounded-xl shadow-fd-sm p-8 text-center space-y-3">
+          <AlertCircle className="w-8 h-8 mx-auto text-[#B91C1C]" aria-hidden="true" />
+          <p className="font-semibold">{error}</p>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="min-h-[44px] px-6 rounded-full bg-[#DC2626] text-white text-sm font-semibold hover:bg-[#B91C1C]"
+            >
+              Coba Lagi
+            </button>
+          )}
+        </div>
       ) : empty ? (
         <div className="bg-white rounded-xl shadow-fd-sm p-8 text-center space-y-3">
           <p className="font-semibold">Belum ada transaksi selesai dalam {days} hari terakhir</p>
@@ -100,46 +120,58 @@ export default function AnalyticsTab({ analytics, loading, days, onChangeDays, o
               <h3 id="trend-title" className="text-base font-semibold mb-3">
                 Bagaimana tren omzet harian?
               </h3>
-              <div className="h-64" role="img" aria-label="Grafik area omzet harian">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={analytics.daily_sales_trend} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="revFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#DC2626" stopOpacity={0.25} />
-                        <stop offset="100%" stopColor="#DC2626" stopOpacity={0.02} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid stroke="#F5F5F5" vertical={false} />
-                    <XAxis dataKey="date" tickFormatter={formatShortDate} tick={{ fontSize: 12, fill: "#525252" }} tickLine={false} axisLine={{ stroke: "#E5E5E5" }} />
-                    <YAxis
-                      tickFormatter={(v) => (v >= 1000 ? `${Math.round(v / 1000)}rb` : v)}
-                      tick={{ fontSize: 12, fill: "#525252" }}
-                      tickLine={false}
-                      axisLine={false}
-                      width={44}
-                    />
-                    <Tooltip content={<TrendTooltip />} />
-                    <Area type="monotone" dataKey="revenue" stroke="#DC2626" strokeWidth={2} fill="url(#revFill)" dot={{ r: 4, fill: "#DC2626" }} activeDot={{ r: 6 }} />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
+              {dailyTrend.length === 0 ? (
+                <p className="text-sm text-[#525252] rounded-xl border border-dashed border-[#E5E5E5] p-6 text-center">
+                  Belum ada titik data harian pada rentang {days} hari terakhir.
+                </p>
+              ) : (
+                <div className="h-64" role="img" aria-label="Grafik area omzet harian">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={dailyTrend} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+                      <defs>
+                        <linearGradient id="revFill" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#DC2626" stopOpacity={0.25} />
+                          <stop offset="100%" stopColor="#DC2626" stopOpacity={0.02} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid stroke="#F5F5F5" vertical={false} />
+                      <XAxis dataKey="date" tickFormatter={formatShortDate} tick={{ fontSize: 12, fill: "#525252" }} tickLine={false} axisLine={{ stroke: "#E5E5E5" }} />
+                      <YAxis
+                        tickFormatter={(v) => (v >= 1000 ? `${Math.round(v / 1000)}rb` : v)}
+                        tick={{ fontSize: 12, fill: "#525252" }}
+                        tickLine={false}
+                        axisLine={false}
+                        width={44}
+                      />
+                      <Tooltip content={<TrendTooltip />} />
+                      <Area type="monotone" dataKey="revenue" stroke="#DC2626" strokeWidth={2} fill="url(#revFill)" dot={{ r: 4, fill: "#DC2626" }} activeDot={{ r: 6 }} />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
             </section>
 
             <section aria-labelledby="top-title" className="bg-white rounded-xl shadow-fd-sm p-5 xl:col-span-2">
               <h3 id="top-title" className="text-base font-semibold mb-3">
                 Menu apa yang paling banyak terjual?
               </h3>
-              <div className="h-64" role="img" aria-label="Grafik batang menu terlaris">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={analytics.top_menus} layout="vertical" margin={{ top: 4, right: 16, left: 0, bottom: 0 }}>
-                    <CartesianGrid stroke="#F5F5F5" horizontal={false} />
-                    <XAxis type="number" allowDecimals={false} tick={{ fontSize: 12, fill: "#525252" }} tickLine={false} axisLine={{ stroke: "#E5E5E5" }} />
-                    <YAxis type="category" dataKey="name" width={110} tick={{ fontSize: 12, fill: "#171717" }} tickLine={false} axisLine={false} />
-                    <Tooltip formatter={(v) => [`${v} porsi`, "Terjual"]} cursor={{ fill: "#FAFAFA" }} />
-                    <Bar dataKey="total_sold" fill="#EA580C" radius={[0, 6, 6, 0]} barSize={22} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+              {topMenus.length === 0 ? (
+                <p className="text-sm text-[#525252] rounded-xl border border-dashed border-[#E5E5E5] p-6 text-center">
+                  Belum ada rincian menu terjual pada rentang {days} hari terakhir.
+                </p>
+              ) : (
+                <div className="h-64" role="img" aria-label="Grafik batang menu terlaris">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={topMenus} layout="vertical" margin={{ top: 4, right: 16, left: 0, bottom: 0 }}>
+                      <CartesianGrid stroke="#F5F5F5" horizontal={false} />
+                      <XAxis type="number" allowDecimals={false} tick={{ fontSize: 12, fill: "#525252" }} tickLine={false} axisLine={{ stroke: "#E5E5E5" }} />
+                      <YAxis type="category" dataKey="name" width={110} tick={{ fontSize: 12, fill: "#171717" }} tickLine={false} axisLine={false} />
+                      <Tooltip formatter={(v) => [`${v} porsi`, "Terjual"]} cursor={{ fill: "#FAFAFA" }} />
+                      <Bar dataKey="total_sold" fill="#EA580C" radius={[0, 6, 6, 0]} barSize={22} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
             </section>
           </div>
         </>
@@ -153,35 +185,41 @@ export default function AnalyticsTab({ analytics, loading, days, onChangeDays, o
             </h3>
             <p className="text-sm text-[#525252]">Bahan yang stoknya sudah di batas ROP atau di bawahnya.</p>
           </div>
-          {(analytics.restock_recommendations || []).length === 0 ? (
+          {recommendations.length === 0 ? (
             <p className="rounded-xl bg-[#DCFCE7] text-[#166534] text-sm font-medium p-4">
               Semua stok bahan baku berada di atas batas ROP. Belum perlu belanja.
             </p>
           ) : (
             <ul className="divide-y divide-[#F5F5F5]">
-              {analytics.restock_recommendations.map((r) => (
-                <li key={r.ingredient_id} className="py-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-                  <div className="flex-1 min-w-[160px]">
-                    <p className="font-semibold text-sm">{r.name}</p>
-                    <p className="text-xs text-[#525252]">
-                      Sisa {r.current_stock.toLocaleString("id-ID")} / ROP {r.rop.toLocaleString("id-ID")} {r.unit}
+              {recommendations.map((r) => {
+                const isOut = getStockStatus(r).key === "out";
+                return (
+                  <li key={r.ingredient_id} className="py-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+                    <div className="flex-1 min-w-[160px]">
+                      <p className="font-semibold text-sm">{r.name}</p>
+                      <p className="text-xs text-[#525252]">
+                        Sisa {r.current_stock.toLocaleString("id-ID")} / ROP {r.rop.toLocaleString("id-ID")} {r.unit}
+                      </p>
+                    </div>
+                    <p className="text-sm">
+                      Beli sekitar <span className="font-bold">{r.recommended_buy_qty.toLocaleString("id-ID")} {r.unit}</span>
                     </p>
-                  </div>
-                  <p className="text-sm">
-                    Beli sekitar <span className="font-bold">{r.recommended_buy_qty.toLocaleString("id-ID")} {r.unit}</span>
-                  </p>
-                  <StatusChip tone={r.priority === "high" ? "error" : "warning"}>
-                    Prioritas {r.priority === "high" ? "Tinggi" : "Sedang"}
-                  </StatusChip>
-                  <button
-                    type="button"
-                    onClick={() => onRestockNow(r)}
-                    className="min-h-[44px] px-4 rounded-xl border-[1.5px] border-[#DC2626] text-[#DC2626] text-sm font-semibold hover:bg-[#FEF2F2]"
-                  >
-                    Restock Sekarang
-                  </button>
-                </li>
-              ))}
+                    <div className="flex items-center gap-1.5">
+                      {isOut && <StatusChip tone="critical">Habis</StatusChip>}
+                      <StatusChip tone={r.priority === "high" ? "error" : "warning"}>
+                        Prioritas {r.priority === "high" ? "Tinggi" : "Sedang"}
+                      </StatusChip>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onRestockNow(r)}
+                      className="min-h-[44px] px-4 rounded-xl border-[1.5px] border-[#DC2626] text-[#DC2626] text-sm font-semibold hover:bg-[#FEF2F2]"
+                    >
+                      Restock Sekarang
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>

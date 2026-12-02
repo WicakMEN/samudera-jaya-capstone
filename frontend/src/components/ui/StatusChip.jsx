@@ -2,6 +2,7 @@ const TONES = {
   success: "bg-[#DCFCE7] text-[#15803D]",
   warning: "bg-[#FEF3C7] text-[#B45309]",
   error: "bg-[#FEE2E2] text-[#B91C1C]",
+  critical: "bg-[#B91C1C] text-white",
   info: "bg-[#DBEAFE] text-[#1D4ED8]",
   neutral: "bg-[#F5F5F5] text-[#525252]"
 };

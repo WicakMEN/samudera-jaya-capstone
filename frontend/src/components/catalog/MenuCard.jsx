@@ -3,10 +3,11 @@ import { Minus, Plus, UtensilsCrossed } from "lucide-react";
 import StatusChip from "../ui/StatusChip";
 import { formatRupiah } from "../../utils/format";
 
-export default function MenuCard({ menu, qty, onChangeQty, priority = false }) {
+export default function MenuCard({ menu, qty, onChangeQty, priority = false, storeClosed = false }) {
   const [imgFailed, setImgFailed] = useState(false);
-  const soldOut = !menu.is_available;
+  const soldOut = !menu.is_available || menu.max_servings_available <= 0;
   const maxed = qty >= menu.max_servings_available;
+  const disabledAdd = soldOut || storeClosed;
 
   return (
     <article className="bg-white rounded-xl shadow-fd-sm overflow-hidden flex flex-row sm:flex-col">
@@ -37,7 +38,7 @@ export default function MenuCard({ menu, qty, onChangeQty, priority = false }) {
         <div className="flex flex-wrap gap-1.5">
           <StatusChip tone="neutral">{menu.category}</StatusChip>
           {soldOut ? (
-            <StatusChip tone="error">Habis</StatusChip>
+            <StatusChip tone="critical">Habis</StatusChip>
           ) : (
             <StatusChip tone="success">Tersedia {menu.max_servings_available} porsi</StatusChip>
           )}
@@ -52,12 +53,12 @@ export default function MenuCard({ menu, qty, onChangeQty, priority = false }) {
           {qty === 0 ? (
             <button
               type="button"
-              disabled={soldOut}
+              disabled={disabledAdd}
               onClick={() => onChangeQty(menu, 1)}
-              aria-label={`Pesan ${menu.name}`}
+              aria-label={soldOut ? `${menu.name} habis` : storeClosed ? `${menu.name}, warung sedang tutup` : `Pesan ${menu.name}`}
               className="min-h-[44px] px-5 rounded-full bg-[#DC2626] text-white text-sm font-semibold hover:bg-[#B91C1C] active:shadow-fd-md disabled:opacity-40"
             >
-              Pesan
+              {soldOut ? "Habis" : storeClosed ? "Tutup" : "Pesan"}
             </button>
           ) : (
             <div className="flex items-center gap-1 rounded-full bg-[#FEF2F2] p-1">
@@ -75,7 +76,7 @@ export default function MenuCard({ menu, qty, onChangeQty, priority = false }) {
               <button
                 type="button"
                 onClick={() => onChangeQty(menu, 1)}
-                disabled={maxed}
+                disabled={maxed || storeClosed}
                 aria-label={`Tambah ${menu.name}`}
                 className="w-10 h-10 rounded-full bg-[#DC2626] text-white flex items-center justify-center hover:bg-[#B91C1C] disabled:opacity-40"
               >

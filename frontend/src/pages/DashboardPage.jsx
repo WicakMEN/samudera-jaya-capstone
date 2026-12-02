@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   fetchMenus,
@@ -20,38 +20,56 @@ export default function DashboardPage() {
   const [orders, setOrders] = useState([]);
   const [ingredients, setIngredients] = useState([]);
   const [analytics, setAnalytics] = useState(null);
+  const [analyticsError, setAnalyticsError] = useState("");
   const [days, setDays] = useState(7);
   const [loading, setLoading] = useState(true);
   const [analyticsLoading, setAnalyticsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [banner, setBanner] = useState(null);
   const [restockPrefill, setRestockPrefill] = useState(null);
+  const refreshSeqRef = useRef(0);
+  const analyticsSeqRef = useRef(0);
 
   const notify = useCallback((type, text) => setBanner({ type, text }), []);
 
   const refreshAll = useCallback(
     async (d = days) => {
+      const seq = ++refreshSeqRef.current;
       try {
         setRefreshing(true);
-        const [m, o, ing, ana] = await Promise.all([
+        const [mRes, oRes, ingRes, anaRes] = await Promise.allSettled([
           fetchMenus(),
           fetchOrders(),
           fetchIngredients(),
           fetchAnalyticsSummary(d)
         ]);
-        setMenus(m);
-        setOrders(o);
-        setIngredients(ing);
-        setAnalytics(ana);
-      } catch {
-        setBanner({
-          type: "error",
-          text: "Data belum bisa dimuat dari Backend API. Pastikan server Express berjalan di port 3000, lalu tekan Muat Ulang Data."
-        });
+        if (seq !== refreshSeqRef.current) return;
+
+        if (mRes.status === "fulfilled" && Array.isArray(mRes.value)) setMenus(mRes.value);
+        if (oRes.status === "fulfilled" && Array.isArray(oRes.value)) setOrders(oRes.value);
+        if (ingRes.status === "fulfilled" && Array.isArray(ingRes.value)) setIngredients(ingRes.value);
+
+        if (anaRes.status === "fulfilled" && anaRes.value) {
+          setAnalytics(anaRes.value);
+          setAnalyticsError("");
+        } else if (anaRes.status === "rejected") {
+          setAnalyticsError("Data analitik belum bisa dimuat. Periksa koneksi backend lalu coba lagi.");
+        }
+
+        const coreFailed =
+          mRes.status === "rejected" && oRes.status === "rejected" && ingRes.status === "rejected";
+        if (coreFailed || oRes.status === "rejected") {
+          setBanner({
+            type: "error",
+            text: "Sebagian data belum bisa dimuat dari Backend API. Pastikan server Express berjalan di port 3000, lalu tekan Muat Ulang Data."
+          });
+        }
       } finally {
-        setLoading(false);
-        setAnalyticsLoading(false);
-        setRefreshing(false);
+        if (seq === refreshSeqRef.current) {
+          setLoading(false);
+          setAnalyticsLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [days]
@@ -64,15 +82,25 @@ export default function DashboardPage() {
 
   async function changeDays(d) {
     setDays(d);
+    const seq = ++analyticsSeqRef.current;
     try {
       setAnalyticsLoading(true);
-      setAnalytics(await fetchAnalyticsSummary(d));
+      setAnalyticsError("");
+      const data = await fetchAnalyticsSummary(d);
+      if (seq === analyticsSeqRef.current) setAnalytics(data);
     } catch {
-      notify("error", "Data analitik belum bisa dimuat. Coba lagi.");
+      if (seq === analyticsSeqRef.current) {
+        setAnalyticsError("Data analitik belum bisa dimuat. Coba lagi.");
+        notify("error", "Data analitik belum bisa dimuat. Coba lagi.");
+      }
     } finally {
-      setAnalyticsLoading(false);
+      if (seq === analyticsSeqRef.current) setAnalyticsLoading(false);
     }
   }
+
+  const handleLocalOrderStatus = useCallback((orderId, nextStatus) => {
+    setOrders((prev) => prev.map((o) => (o.order_id === orderId ? { ...o, status: nextStatus } : o)));
+  }, []);
 
   const lowStockAlerts = ingredients.filter((i) => i.is_low_stock);
   const counts = {
@@ -101,7 +129,15 @@ export default function DashboardPage() {
       }}
     >
       {activeTab === "kasir" && (
-        <CashierTab menus={menus} orders={orders} loading={loading} notify={notify} refresh={refreshAll} />
+        <CashierTab
+          menus={menus}
+          orders={orders}
+          loading={loading}
+          notify={notify}
+          refresh={refreshAll}
+          onOrderStatusLocal={handleLocalOrderStatus}
+          onGoInventory={() => setActiveTab("inventaris")}
+        />
       )}
       {activeTab === "inventaris" && (
         <InventoryTab
@@ -124,8 +160,10 @@ export default function DashboardPage() {
         <AnalyticsTab
           analytics={analytics}
           loading={analyticsLoading}
+          error={analyticsError}
           days={days}
           onChangeDays={changeDays}
+          onRetry={() => changeDays(days)}
           onGoCashier={() => setActiveTab("kasir")}
           onRestockNow={(r) => goManualRestock({ ingredientId: r.ingredient_id, quantity: r.recommended_buy_qty })}
         />

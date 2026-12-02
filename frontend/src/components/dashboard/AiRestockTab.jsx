@@ -90,13 +90,14 @@ export default function AiRestockTab({ ingredients, notify, refresh, onSwitchToM
     setAiError(null);
     setParsed(null);
     setSaveError("");
-    if (!text.trim() && !image) {
+    const normalizedText = text.trim().replace(/\s+/g, " ");
+    if (!normalizedText && !image) {
       setAiError({ kind: "input", message: "Ketik atau ucapkan daftar belanja, atau unggah foto nota terlebih dahulu." });
       return;
     }
     try {
       setLoading(true);
-      const data = await parseRestockAI({ text: text.trim(), imageFile: image });
+      const data = await parseRestockAI({ text: normalizedText, imageFile: image });
       setParsed(data);
       setDraft(buildDraft(data, ingredients));
       setEditing(false);

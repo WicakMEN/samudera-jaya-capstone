@@ -1,6 +1,65 @@
 export const MAX_RESTOCK_QTY = 1000000;
 export const MAX_OCR_IMAGE_BYTES = 5 * 1024 * 1024;
 export const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+export const DEFAULT_OPEN_TIME = "11:00";
+export const DEFAULT_CLOSE_TIME = "20:30";
+
+const WIB_FORMATTER = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Jakarta",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false
+});
+
+export const parseTimeToMinutes = (hhmm, fallbackMinutes) => {
+  const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(hhmm || "").trim());
+  if (!match) return fallbackMinutes;
+  return Number(match[1]) * 60 + Number(match[2]);
+};
+
+export const getStoreStatus = (now = new Date(), openTimeOverride, closeTimeOverride) => {
+  const env = typeof import.meta !== "undefined" && import.meta.env ? import.meta.env : {};
+  const openRaw = openTimeOverride || env.VITE_STORE_OPEN_TIME || DEFAULT_OPEN_TIME;
+  const closeRaw = closeTimeOverride || env.VITE_STORE_CLOSE_TIME || DEFAULT_CLOSE_TIME;
+
+  const openMinutes = parseTimeToMinutes(openRaw, 11 * 60);
+  const closeMinutes = parseTimeToMinutes(closeRaw, 20 * 60 + 30);
+  const openTime = parseTimeToMinutes(openRaw, -1) >= 0 ? String(openRaw).trim() : DEFAULT_OPEN_TIME;
+  const closeTime = parseTimeToMinutes(closeRaw, -1) >= 0 ? String(closeRaw).trim() : DEFAULT_CLOSE_TIME;
+
+  const parts = WIB_FORMATTER.formatToParts(now);
+  const hourPart = Number(parts.find((p) => p.type === "hour")?.value ?? 0) % 24;
+  const minutePart = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
+  const currentMinutes = hourPart * 60 + minutePart;
+
+  const isOpen =
+    openMinutes <= closeMinutes
+      ? currentMinutes >= openMinutes && currentMinutes < closeMinutes
+      : currentMinutes >= openMinutes || currentMinutes < closeMinutes;
+
+  const scheduleText = `${openTime} - ${closeTime} WIB`;
+  return {
+    isOpen,
+    openTime,
+    closeTime,
+    scheduleText,
+    shortLabel: isOpen ? "Buka" : "Tutup",
+    badgeLabel: isOpen ? `Buka (${scheduleText})` : `Tutup (Buka ${openTime} WIB)`,
+    closedMessage: `Samudera Jaya sedang tutup. Jam operasional setiap hari pukul ${openTime} sampai ${closeTime} WIB.`
+  };
+};
+
+export const getStockStatus = (ingredient) => {
+  const stock = Number(ingredient?.current_stock ?? ingredient?.remaining_stock ?? 0);
+  const rop = Number(ingredient?.rop ?? 0);
+  if (stock <= 0) {
+    return { key: "out", label: "Habis", tone: "critical", sortRank: 0 };
+  }
+  if (Boolean(ingredient?.is_low_stock) || stock <= rop) {
+    return { key: "low", label: "Stok Tipis", tone: "error", sortRank: 1 };
+  }
+  return { key: "ok", label: "Aman", tone: "success", sortRank: 2 };
+};
 
 export const formatRupiah = (amount) => `Rp${Number(amount || 0).toLocaleString("id-ID")}`;
 

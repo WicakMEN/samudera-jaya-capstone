@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import { adjustIngredientStock, restockIngredients } from "../../services/api";
-import { MAX_RESTOCK_QTY } from "../../utils/format";
+import { MAX_RESTOCK_QTY, getStockStatus } from "../../utils/format";
 import StatusChip from "../ui/StatusChip";
 import FormField from "../ui/FormField";
 import ConfirmDialog from "../ui/ConfirmDialog";
@@ -20,7 +20,10 @@ function StockBar({ ing }) {
 
 export default function InventoryTab({ ingredients, loading, notify, refresh, prefill }) {
   const sorted = useMemo(
-    () => [...ingredients].sort((a, b) => Number(b.is_low_stock) - Number(a.is_low_stock) || a.name.localeCompare(b.name)),
+    () =>
+      [...ingredients].sort(
+        (a, b) => getStockStatus(a).sortRank - getStockStatus(b).sortRank || a.name.localeCompare(b.name)
+      ),
     [ingredients]
   );
 
@@ -146,63 +149,69 @@ export default function InventoryTab({ ingredients, loading, notify, refresh, pr
                   </tr>
                 </thead>
                 <tbody>
-                  {sorted.map((ing) => (
-                    <tr key={ing.id} className={`border-b border-[#F5F5F5] ${ing.is_low_stock ? "bg-[#FEF2F2]" : ""}`}>
-                      <td className="py-3 pr-3 font-semibold">{ing.name}</td>
-                      <td className="py-3 pr-3">
-                        <p className="mb-1">
-                          <span className="font-semibold">{ing.current_stock.toLocaleString("id-ID")}</span>
-                          <span className="text-[#525252]">
-                            {" "}
-                            / ROP {ing.rop.toLocaleString("id-ID")} {ing.unit}
-                          </span>
-                        </p>
-                        <StockBar ing={ing} />
-                      </td>
-                      <td className="py-3 pr-3">
-                        <StatusChip tone={ing.is_low_stock ? "error" : "success"}>{ing.is_low_stock ? "Stok Tipis" : "Aman"}</StatusChip>
-                      </td>
-                      <td className="py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => openAdjust(ing)}
-                          className="min-h-[44px] px-3 rounded-xl border border-[#E5E5E5] bg-white text-sm font-medium inline-flex items-center gap-1.5 hover:bg-[#F5F5F5]"
-                        >
-                          <SlidersHorizontal className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
-                          Sesuaikan
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {sorted.map((ing) => {
+                    const st = getStockStatus(ing);
+                    return (
+                      <tr key={ing.id} className={`border-b border-[#F5F5F5] ${st.key !== "ok" ? "bg-[#FEF2F2]" : ""}`}>
+                        <td className="py-3 pr-3 font-semibold">{ing.name}</td>
+                        <td className="py-3 pr-3">
+                          <p className="mb-1">
+                            <span className="font-semibold">{ing.current_stock.toLocaleString("id-ID")}</span>
+                            <span className="text-[#525252]">
+                              {" "}
+                              / ROP {ing.rop.toLocaleString("id-ID")} {ing.unit}
+                            </span>
+                          </p>
+                          <StockBar ing={ing} />
+                        </td>
+                        <td className="py-3 pr-3">
+                          <StatusChip tone={st.tone}>{st.label}</StatusChip>
+                        </td>
+                        <td className="py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => openAdjust(ing)}
+                            className="min-h-[44px] px-3 rounded-xl border border-[#E5E5E5] bg-white text-sm font-medium inline-flex items-center gap-1.5 hover:bg-[#F5F5F5]"
+                          >
+                            <SlidersHorizontal className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                            Sesuaikan
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
 
             <ul className="md:hidden space-y-3">
-              {sorted.map((ing) => (
-                <li key={ing.id} className={`rounded-xl border p-4 space-y-2 ${ing.is_low_stock ? "border-[#FCA5A5] bg-[#FEF2F2]" : "border-[#E5E5E5]"}`}>
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="font-semibold">{ing.name}</p>
-                    <StatusChip tone={ing.is_low_stock ? "error" : "success"}>{ing.is_low_stock ? "Stok Tipis" : "Aman"}</StatusChip>
-                  </div>
-                  <p className="text-sm">
-                    <span className="font-semibold">{ing.current_stock.toLocaleString("id-ID")}</span>
-                    <span className="text-[#525252]">
-                      {" "}
-                      / ROP {ing.rop.toLocaleString("id-ID")} {ing.unit}
-                    </span>
-                  </p>
-                  <StockBar ing={ing} />
-                  <button
-                    type="button"
-                    onClick={() => openAdjust(ing)}
-                    className="min-h-[44px] w-full rounded-xl border border-[#E5E5E5] bg-white text-sm font-medium inline-flex items-center justify-center gap-1.5 hover:bg-[#F5F5F5]"
-                  >
-                    <SlidersHorizontal className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
-                    Sesuaikan stok
-                  </button>
-                </li>
-              ))}
+              {sorted.map((ing) => {
+                const st = getStockStatus(ing);
+                return (
+                  <li key={ing.id} className={`rounded-xl border p-4 space-y-2 ${st.key !== "ok" ? "border-[#FCA5A5] bg-[#FEF2F2]" : "border-[#E5E5E5]"}`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-semibold">{ing.name}</p>
+                      <StatusChip tone={st.tone}>{st.label}</StatusChip>
+                    </div>
+                    <p className="text-sm">
+                      <span className="font-semibold">{ing.current_stock.toLocaleString("id-ID")}</span>
+                      <span className="text-[#525252]">
+                        {" "}
+                        / ROP {ing.rop.toLocaleString("id-ID")} {ing.unit}
+                      </span>
+                    </p>
+                    <StockBar ing={ing} />
+                    <button
+                      type="button"
+                      onClick={() => openAdjust(ing)}
+                      className="min-h-[44px] w-full rounded-xl border border-[#E5E5E5] bg-white text-sm font-medium inline-flex items-center justify-center gap-1.5 hover:bg-[#F5F5F5]"
+                    >
+                      <SlidersHorizontal className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                      Sesuaikan stok
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           </>
         )}
@@ -216,7 +225,16 @@ export default function InventoryTab({ ingredients, loading, notify, refresh, pr
           <p className="text-sm text-[#525252]">Dipakai saat Asisten AI tidak tersedia, atau untuk belanja yang sudah jelas jumlahnya.</p>
         </div>
         <form ref={formRef} onSubmit={submitRestock} noValidate className="space-y-4">
-          <FormField as="select" label="Bahan baku" value={ingId} onChange={(e) => setIngId(e.target.value)} error={errors.ingredient}>
+          <FormField
+            as="select"
+            label="Bahan baku"
+            value={ingId}
+            onChange={(e) => {
+              setIngId(e.target.value);
+              if (errors.ingredient) setErrors((prev) => ({ ...prev, ingredient: "" }));
+            }}
+            error={errors.ingredient}
+          >
             {ingredients.map((i) => (
               <option key={i.id} value={i.id}>
                 {i.name} (stok {i.current_stock.toLocaleString("id-ID")} {i.unit})
@@ -229,7 +247,10 @@ export default function InventoryTab({ ingredients, loading, notify, refresh, pr
             inputMode="decimal"
             min="0"
             value={qty}
-            onChange={(e) => setQty(e.target.value)}
+            onChange={(e) => {
+              setQty(e.target.value);
+              if (errors.qty) setErrors((prev) => ({ ...prev, qty: "" }));
+            }}
             suffix={selected?.unit}
             placeholder="Jumlah belanja"
             error={errors.qty}
@@ -269,14 +290,20 @@ export default function InventoryTab({ ingredients, loading, notify, refresh, pr
             inputMode="decimal"
             min="0"
             value={adjStock}
-            onChange={(e) => setAdjStock(e.target.value)}
+            onChange={(e) => {
+              setAdjStock(e.target.value);
+              if (adjErrors.stock) setAdjErrors((prev) => ({ ...prev, stock: "" }));
+            }}
             suffix={adjustTarget?.unit}
             error={adjErrors.stock}
           />
           <FormField
             label="Alasan penyesuaian"
             value={adjReason}
-            onChange={(e) => setAdjReason(e.target.value)}
+            onChange={(e) => {
+              setAdjReason(e.target.value);
+              if (adjErrors.reason) setAdjErrors((prev) => ({ ...prev, reason: "" }));
+            }}
             placeholder="Contoh: ada bahan rusak 200 gram"
             error={adjErrors.reason}
           />

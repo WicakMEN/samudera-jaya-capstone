@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Minus, Plus, Banknote, QrCode, Landmark } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Minus, Plus, Banknote, QrCode, Landmark, AlertTriangle } from "lucide-react";
 import { createOfflineTransaction, updateOrderStatus } from "../../services/api";
 import { formatRupiah, formatDateTime } from "../../utils/format";
 import StatusChip from "../ui/StatusChip";
@@ -14,7 +14,15 @@ const PAYMENTS = [
   { id: "transfer", label: "Transfer", icon: Landmark }
 ];
 
-export default function CashierTab({ menus, orders, loading, notify, refresh }) {
+export default function CashierTab({
+  menus,
+  orders,
+  loading,
+  notify,
+  refresh,
+  onOrderStatusLocal,
+  onGoInventory
+}) {
   const [filter, setFilter] = useState("Semua");
   const [cancelTarget, setCancelTarget] = useState(null);
   const [busyId, setBusyId] = useState(null);
@@ -24,6 +32,36 @@ export default function CashierTab({ menus, orders, loading, notify, refresh }) 
   const [notes, setNotes] = useState("");
   const [posError, setPosError] = useState("");
   const [saving, setSaving] = useState(false);
+
+  const queueBusy = busyId !== null;
+  const allMenusSoldOut = menus.length > 0 && menus.every((m) => !m.is_available || m.max_servings_available <= 0);
+
+  useEffect(() => {
+    if (menus.length === 0) return;
+    setCart((prev) => {
+      let changed = false;
+      const adjustedNames = [];
+      const next = {};
+      for (const [id, qty] of Object.entries(prev)) {
+        const menu = menus.find((m) => m.id === Number(id));
+        if (!menu || !menu.is_available || menu.max_servings_available <= 0) {
+          changed = true;
+          if (menu) adjustedNames.push(menu.name);
+          continue;
+        }
+        const clamped = Math.min(qty, menu.max_servings_available);
+        if (clamped !== qty) {
+          changed = true;
+          adjustedNames.push(menu.name);
+        }
+        if (clamped > 0) next[id] = clamped;
+      }
+      if (adjustedNames.length > 0) {
+        setPosError(`Keranjang disesuaikan karena perubahan stok: ${adjustedNames.join(", ")}.`);
+      }
+      return changed ? next : prev;
+    });
+  }, [menus]);
 
   const counts = useMemo(() => {
     const c = { Semua: orders.length };
@@ -41,7 +79,8 @@ export default function CashierTab({ menus, orders, loading, notify, refresh }) 
   function changePos(menu, delta) {
     setPosError("");
     setCart((prev) => {
-      const next = Math.max(0, Math.min(menu.max_servings_available, (prev[menu.id] || 0) + delta));
+      const max = Math.max(0, Number(menu.max_servings_available || 0));
+      const next = Math.max(0, Math.min(max, (prev[menu.id] || 0) + delta));
       const copy = { ...prev };
       if (next === 0) delete copy[menu.id];
       else copy[menu.id] = next;
@@ -50,9 +89,11 @@ export default function CashierTab({ menus, orders, loading, notify, refresh }) 
   }
 
   async function complete(orderId) {
+    if (queueBusy) return;
     try {
       setBusyId(orderId);
       await updateOrderStatus(orderId, "Selesai");
+      onOrderStatusLocal?.(orderId, "Selesai");
       notify("success", `Pesanan #${orderId} selesai dan stok bahan baku otomatis terpotong.`);
       await refresh();
     } catch (err) {
@@ -63,10 +104,12 @@ export default function CashierTab({ menus, orders, loading, notify, refresh }) 
   }
 
   async function confirmCancel() {
+    if (!cancelTarget || queueBusy) return;
     const id = cancelTarget.order_id;
     try {
       setBusyId(id);
       await updateOrderStatus(id, "Dibatalkan");
+      onOrderStatusLocal?.(id, "Dibatalkan");
       notify("success", `Pesanan #${id} dibatalkan. Stok tidak berubah.`);
       setCancelTarget(null);
       await refresh();
@@ -80,12 +123,26 @@ export default function CashierTab({ menus, orders, loading, notify, refresh }) 
 
   async function submitOffline(e) {
     e.preventDefault();
+    if (allMenusSoldOut) {
+      setPosError("Semua menu sedang habis (stok bahan 0). Lakukan restock di tab Inventaris terlebih dahulu.");
+      return;
+    }
     if (posItems.length === 0) {
       setPosError("Pilih minimal 1 menu dengan kuantitas lebih dari 0.");
       return;
     }
     if (posItems.some((i) => !Number.isInteger(i.quantity) || i.quantity <= 0)) {
       setPosError("Kuantitas harus bilangan bulat lebih dari 0.");
+      return;
+    }
+    const emptyItem = posItems.find((i) => !i.menu.is_available || i.menu.max_servings_available <= 0);
+    if (emptyItem) {
+      setPosError(`Stok ${emptyItem.menu.name} sudah habis (0 porsi). Lakukan restock terlebih dahulu.`);
+      return;
+    }
+    const overItem = posItems.find((i) => i.quantity > i.menu.max_servings_available);
+    if (overItem) {
+      setPosError(`Stok ${overItem.menu.name} hanya tersisa ${overItem.menu.max_servings_available} porsi.`);
       return;
     }
     try {
@@ -174,7 +231,7 @@ export default function CashierTab({ menus, orders, loading, notify, refresh }) 
                       <button
                         type="button"
                         onClick={() => setCancelTarget(ord)}
-                        disabled={busyId === ord.order_id}
+                        disabled={queueBusy}
                         className="min-h-[44px] px-4 rounded-xl border border-[#E5E5E5] text-sm font-semibold text-[#525252] hover:bg-[#F5F5F5] disabled:opacity-40"
                       >
                         Batalkan
@@ -182,7 +239,7 @@ export default function CashierTab({ menus, orders, loading, notify, refresh }) 
                       <button
                         type="button"
                         onClick={() => complete(ord.order_id)}
-                        disabled={busyId === ord.order_id}
+                        disabled={queueBusy}
                         className="min-h-[44px] px-5 rounded-full bg-[#15803D] text-white text-sm font-semibold hover:bg-[#166534] disabled:opacity-40"
                       >
                         {busyId === ord.order_id ? "Memproses..." : "Tandai Selesai"}
@@ -205,6 +262,24 @@ export default function CashierTab({ menus, orders, loading, notify, refresh }) 
         </div>
 
         <form onSubmit={submitOffline} noValidate className="space-y-4">
+          {allMenusSoldOut && (
+            <div role="alert" className="rounded-xl bg-[#FEE2E2] text-[#B91C1C] p-3 text-sm space-y-2">
+              <p className="font-semibold flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                Semua menu sedang habis karena stok bahan 0.
+              </p>
+              {onGoInventory && (
+                <button
+                  type="button"
+                  onClick={onGoInventory}
+                  className="min-h-[40px] px-3 rounded-xl bg-white text-[#B91C1C] text-xs font-semibold hover:bg-[#FEF2F2]"
+                >
+                  Restock di Inventaris
+                </button>
+              )}
+            </div>
+          )}
+
           {menus.length === 0 ? (
             <p className="text-sm text-[#525252] rounded-xl border border-dashed border-[#E5E5E5] p-4 text-center">
               Daftar menu belum tersedia.
@@ -213,12 +288,16 @@ export default function CashierTab({ menus, orders, loading, notify, refresh }) 
             <ul className="divide-y divide-[#F5F5F5]">
               {menus.map((m) => {
                 const qty = cart[m.id] || 0;
+                const soldOut = !m.is_available || m.max_servings_available <= 0;
                 return (
                   <li key={m.id} className="py-3 flex items-center gap-3">
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-semibold">{m.name}</p>
-                      <p className="text-xs text-[#525252]">
-                        {formatRupiah(m.price)} • {m.is_available ? `sisa ${m.max_servings_available} porsi` : "habis"}
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="text-sm font-semibold">{m.name}</p>
+                        {soldOut && <StatusChip tone="critical">Habis</StatusChip>}
+                      </div>
+                      <p className="text-xs text-[#525252] mt-0.5">
+                        {formatRupiah(m.price)} {soldOut ? "• stok 0 porsi" : `• sisa ${m.max_servings_available} porsi`}
                       </p>
                     </div>
                     <div className="flex items-center gap-1">
@@ -237,7 +316,7 @@ export default function CashierTab({ menus, orders, loading, notify, refresh }) 
                       <button
                         type="button"
                         onClick={() => changePos(m, 1)}
-                        disabled={!m.is_available || qty >= m.max_servings_available}
+                        disabled={soldOut || qty >= m.max_servings_available}
                         aria-label={`Tambah ${m.name}`}
                         className="w-11 h-11 rounded-xl bg-[#DC2626] text-white flex items-center justify-center hover:bg-[#B91C1C] disabled:opacity-40"
                       >
@@ -303,10 +382,10 @@ export default function CashierTab({ menus, orders, loading, notify, refresh }) 
 
           <button
             type="submit"
-            disabled={saving}
+            disabled={saving || allMenusSoldOut}
             className="w-full min-h-[50px] rounded-full bg-[#DC2626] text-white font-semibold hover:bg-[#B91C1C] active:shadow-fd-md disabled:opacity-40"
           >
-            {saving ? "Menyimpan..." : "Simpan Transaksi Offline"}
+            {allMenusSoldOut ? "Stok Menu Habis" : saving ? "Menyimpan..." : "Simpan Transaksi Offline"}
           </button>
         </form>
       </section>

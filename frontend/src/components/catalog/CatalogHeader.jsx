@@ -34,6 +34,7 @@ function SearchBar({ value, onChange, className = "" }) {
 export default function CatalogHeader({
   search,
   onSearch,
+  storeStatus,
   cartCount,
   onOpenCart,
   categories,
@@ -46,10 +47,13 @@ export default function CatalogHeader({
   return (
     <header className="bg-white sticky top-0 z-30 shadow-fd-sm">
       <div className="max-w-6xl mx-auto px-4 pt-3 pb-3 lg:py-3 space-y-3 lg:space-y-0">
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3 sm:gap-4">
           <BrandWordmark subtitle="Mie Ayam & Bakso Yamin" size="sm" className="shrink-0" />
-          <StatusChip tone="success" className="hidden sm:inline-flex">
-            Buka Hari Ini
+          <StatusChip tone={storeStatus.isOpen ? "success" : "critical"} className="sm:hidden">
+            {storeStatus.shortLabel}
+          </StatusChip>
+          <StatusChip tone={storeStatus.isOpen ? "success" : "critical"} className="hidden sm:inline-flex">
+            {storeStatus.badgeLabel}
           </StatusChip>
           <SearchBar value={search} onChange={onSearch} className="hidden lg:block flex-1 max-w-xl mx-auto" />
           <button

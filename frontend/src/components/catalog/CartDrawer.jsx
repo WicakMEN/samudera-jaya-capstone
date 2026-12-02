@@ -1,11 +1,12 @@
 import { useEffect } from "react";
-import { X, Trash2, Minus, Plus, MessageCircle, CheckCircle2, AlertCircle, ShoppingBag } from "lucide-react";
+import { X, Trash2, Minus, Plus, MessageCircle, CheckCircle2, AlertCircle, ShoppingBag, Clock } from "lucide-react";
 import FormField from "../ui/FormField";
 import { formatRupiah } from "../../utils/format";
 
 export default function CartDrawer({
   open,
   onClose,
+  storeStatus,
   cartItems,
   onChangeQty,
   onRemove,
@@ -136,7 +137,7 @@ export default function CartDrawer({
                           <button
                             type="button"
                             onClick={() => onChangeQty(menu, 1)}
-                            disabled={quantity >= menu.max_servings_available}
+                            disabled={quantity >= menu.max_servings_available || !storeStatus.isOpen}
                             aria-label={`Tambah ${menu.name}`}
                             className="w-10 h-10 rounded-full bg-[#DC2626] text-white flex items-center justify-center hover:bg-[#B91C1C] disabled:opacity-40"
                           >
@@ -163,7 +164,9 @@ export default function CartDrawer({
               {cartItems.length > 0 && (
                 <div className="space-y-4">
                   <FormField
-                    label="Nama Pemesan"
+                    label="Nama Pemesan (wajib)"
+                    required
+                    aria-required="true"
                     value={customerName}
                     onChange={(e) => onCustomerName(e.target.value)}
                     placeholder="Nama Anda"
@@ -184,6 +187,13 @@ export default function CartDrawer({
                 </div>
               )}
 
+              {!storeStatus.isOpen && (
+                <div role="status" className="flex items-start gap-2 rounded-xl bg-[#FEF3C7] text-[#92400E] text-sm p-3">
+                  <Clock className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                  <span>{storeStatus.closedMessage}</span>
+                </div>
+              )}
+
               {submitError && (
                 <div role="alert" className="flex items-start gap-2 rounded-xl bg-[#FEE2E2] text-[#B91C1C] text-sm p-3">
                   <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
@@ -200,11 +210,15 @@ export default function CartDrawer({
                 </div>
                 <button
                   type="submit"
-                  disabled={submitting}
+                  disabled={submitting || !storeStatus.isOpen}
                   className="w-full min-h-[50px] rounded-full bg-[#DC2626] text-white font-semibold hover:bg-[#B91C1C] active:shadow-fd-md disabled:opacity-40 flex items-center justify-center gap-2"
                 >
                   <MessageCircle className="w-5 h-5" aria-hidden="true" />
-                  {submitting ? "Memproses pesanan..." : "Buat Pesanan & Siapkan WhatsApp"}
+                  {!storeStatus.isOpen
+                    ? `Tutup (Buka ${storeStatus.openTime} WIB)`
+                    : submitting
+                      ? "Memproses pesanan..."
+                      : "Buat Pesanan & Siapkan WhatsApp"}
                 </button>
               </div>
             )}
