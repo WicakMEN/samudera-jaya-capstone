@@ -1,22 +1,11 @@
-import express from "express";
-import cors from "cors";
 import dotenv from "dotenv";
-import apiRouter from "./routes/api.js";
+import { createApp } from "./app.js";
 import { initDb } from "./db/index.js";
 
 dotenv.config();
 
-const app = express();
+const app = createApp();
 const PORT = process.env.PORT || 3000;
-
-app.use(
-  cors({
-    origin: process.env.CORS_ORIGIN || "http://localhost:5173"
-  })
-);
-app.use(express.json());
-
-app.use("/api/v1", apiRouter);
 
 initDb()
   .then((enabled) => {
