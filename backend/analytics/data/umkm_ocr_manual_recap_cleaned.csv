@@ -1,0 +1,35 @@
+no,nama_file,status_ocr,omzet_indikasi_idr,cash_tercatat_idr,item_terdeteksi,catatan_pengeluaran,is_missing_ocr,data_source
+1,IMG_20261126_181514.jpg,OCR Terbaca,371000.0,,"mie ayam baso, pangsit, bakso kuah, yamin",,False,umkm_primary_ocr_cleaned
+2,IMG_20261126_181435.jpg,OCR Terbaca,309000.0,266000.0,"2 Yamin + 1 mie ayam, yamin pangsit baso",byr krupuk 28.000,False,umkm_primary_ocr_cleaned
+3,IMG_20261126_181441.jpg,OCR Terbaca,378000.0,71000.0,"Yamin, kuah, ayam baso, baso kuah, yamin asin baso","Indomart 14.000, Sayuran 25.000, Ayam 66.000",False,umkm_primary_ocr_cleaned
+4,IMG_20261126_181439.jpg,OCR Terbaca,424000.0,,"2 Yamin + 2 mie ayam, 3 mie ayam + 1 yamin + 2 pangsit","minyak abah 25.000, Tante Rani 72.000",False,umkm_primary_ocr_cleaned
+5,IMG_20261126_181401.jpg,OCR Terbaca,174000.0,,"mie ayam, mie baso kuah, yamin",,False,umkm_primary_ocr_cleaned
+6,IMG_20261126_181453.jpg,OCR Terbaca,257000.0,,"baso kuah & bihun baso, yamin, mie ayam",,False,umkm_primary_ocr_cleaned
+7,IMG_20261126_181502.jpg,OCR Terbaca,486000.0,,"ayam baso biasa, yamin ayam, pangsit",,False,umkm_primary_ocr_cleaned
+8,IMG_20261126_181511.jpg,OCR Terbaca,475000.0,,"3 bihun, mie baso kuah pangsit, 3 mie yamin",,False,umkm_primary_ocr_cleaned
+9,IMG_20261126_181404.jpg,OCR Terbaca,253000.0,,"pangsit & bihun, mie ayam 2 + baso kuah 1, yamin",,False,umkm_primary_ocr_cleaned
+10,IMG_20261126_181428.jpg,OCR Terbaca,442000.0,405000.0,"ayam yamin, baso kuah, mie ayam + yamin","sayur 25000, beras 39000, indomart 30000, buah 15000, jajan 8000",False,umkm_primary_ocr_cleaned
+11,IMG_20261126_181426.jpg,OCR Terbaca,581000.0,366000.0,baso,"byr bu aldi 50000, ayam fillet 50000, Rani 20000, buah 15000, bubur 6000",False,umkm_primary_ocr_cleaned
+12,IMG_20261126_181457.jpg,OCR Terbaca,,,"1 mie ayam baso & telor, baso kuah, pangsit",,False,umkm_primary_ocr_cleaned
+13,IMG_20261126_181505.jpg,OCR Terbaca,527000.0,,"1 yamin komplit, bihun baso, ayam baso, mie baso kuah",,False,umkm_primary_ocr_cleaned
+14,IMG_20261126_181432.jpg,OCR Terbaca,252000.0,252000.0,"mie ayam pangsit goreng, mie ayam telor, baso kuah, komplit","minyak pecin dll, yogurt, kecap",False,umkm_primary_ocr_cleaned
+15,IMG_20261126_181402.jpg,OCR Terbaca,682000.0,,"mie ayam 3, baso, telor, pangsit gor, rebus",,False,umkm_primary_ocr_cleaned
+16,IMG_20261126_181446.jpg,OCR Terbaca,802000.0,,yamin,"ayam 96000, jambu 20000, minyak goreng 25000",False,umkm_primary_ocr_cleaned
+17,IMG_20261126_181422.jpg,OCR Terbaca,402000.0,,"mie ayam, bihun baso, yamin",,False,umkm_primary_ocr_cleaned
+18,IMG_20261126_181509.jpg,OCR Terbaca,302000.0,,"yamin ayam, baso kuah, bihun, pangsit gor",,False,umkm_primary_ocr_cleaned
+19,5,OCR Terbaca,372000.0,,"12/10: yamin pisah, mie baso campur, baso kuah, pangsit ceker | 13/10: yamin",Catatan multi-hari (rata-rata 320rb & 424rb),False,umkm_primary_ocr_cleaned
+20,7,OCR Terbaca,597500.0,,"15/10: yamin, mie ayam, baso",Catatan multi-hari (512rb & 683rb),False,umkm_primary_ocr_cleaned
+21,IMG_20261126_181459.jpg,OCR Kosong (Cek Manual),,,,,True,umkm_primary_ocr_cleaned
+22,IMG_20261126_181451.jpg,OCR Kosong (Cek Manual),,,,,True,umkm_primary_ocr_cleaned
+23,IMG_20261126_181448.jpg,OCR Kosong (Cek Manual),,,,,True,umkm_primary_ocr_cleaned
+24,IMG_20261126_181408.jpg,OCR Kosong (Cek Manual),,,,,True,umkm_primary_ocr_cleaned
+25,IMG_20261126_181406.jpg,OCR Kosong (Cek Manual),,,,,True,umkm_primary_ocr_cleaned
+26,IMG_20261126_181358.jpg,OCR Kosong (Cek Manual),,,,,True,umkm_primary_ocr_cleaned
+27,10,OCR Kosong (Cek Manual),,,,,True,umkm_primary_ocr_cleaned
+28,9,OCR Kosong (Cek Manual),,,,,True,umkm_primary_ocr_cleaned
+29,8,OCR Kosong (Cek Manual),,,,,True,umkm_primary_ocr_cleaned
+30,6,OCR Kosong (Cek Manual),,,,,True,umkm_primary_ocr_cleaned
+31,4,OCR Kosong (Cek Manual),,,,,True,umkm_primary_ocr_cleaned
+32,3,OCR Kosong (Cek Manual),,,,,True,umkm_primary_ocr_cleaned
+33,1,OCR Kosong (Cek Manual),,,,,True,umkm_primary_ocr_cleaned
+34,2,OCR Kosong (Cek Manual),,,,,True,umkm_primary_ocr_cleaned

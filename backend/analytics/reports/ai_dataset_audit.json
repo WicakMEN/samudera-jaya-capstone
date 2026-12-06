@@ -1,0 +1,38 @@
+{
+  "total_samples": 140,
+  "missing_values": 0,
+  "exact_duplicates": 0,
+  "class_distribution": {
+    "restock_inventaris": 70,
+    "out_of_scope": 70
+  },
+  "imbalance_ratio_max_min": 1.0,
+  "is_balanced": true,
+  "train_split_size": 105,
+  "test_split_size": 35,
+  "train_class_distribution": {
+    "restock_inventaris": 53,
+    "out_of_scope": 52
+  },
+  "test_class_distribution": {
+    "out_of_scope": 18,
+    "restock_inventaris": 17
+  },
+  "train_test_exact_leakage_count": 0,
+  "ingredient_coverage_in_restock": {
+    "Mie Basah": 23,
+    "Bakso": 21,
+    "Bumbu Yamin": 14,
+    "Kemasan Bowl": 14,
+    "Daging Ayam": 9,
+    "Ceker Ayam": 7,
+    "Telur": 7,
+    "Kulit Pangsit": 7,
+    "Sawi Hijau": 9,
+    "Minyak Bawang": 6,
+    "Kecap Manis": 6,
+    "Teh Botol Sosro": 4,
+    "Air Mineral": 3
+  },
+  "boundary_zero_or_negative_samples": 2
+}

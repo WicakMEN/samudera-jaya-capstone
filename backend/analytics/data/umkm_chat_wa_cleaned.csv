@@ -1,0 +1,6 @@
+no,tanggal_teks,pelanggan_anonim,rincian_pesanan,catatan_total,sumber_file,data_source
+1,Sebelum 16 Okt 2026,Pelanggan_WA_1,Mie baso kuah 1 (baso kecil-kecil 10rb),Diambil sendiri (16.14 - 16.40),chat pembelian / 1,umkm_primary_chat_anonymized
+2,16 Oktober 2026,Pelanggan_WA_1,"Mie ayam 4, baso 2 (baso kecil yg 10rb-an), sambal banyak",Diambil sendiri (11.21 - 11.38),chat pembelian / 1,umkm_primary_chat_anonymized
+3,4 September 2026,Pelanggan_WA_2,"Yamin pisah 3, Ceker somay 1",Total: Rp 69.000 (21.03 - 21.51),chat pembelian / 2,umkm_primary_chat_anonymized
+4,18 September 2026,Pelanggan_WA_2,Pesanan 4 porsi @ Rp 18.000 (via telepon + chat),Total: Rp 72.000 (18rb x 4),chat pembelian / 3,umkm_primary_chat_anonymized
+5,11 Oktober 2026,Pelanggan_WA_2,"Baso Yamin pisah 4, Mie bakso campur 1, Bakso sayur somay ceker 1",Dikonfirmasi siap (12.55),chat pembelian / 3,umkm_primary_chat_anonymized
