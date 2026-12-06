@@ -29,7 +29,7 @@ Sistem dibangun sebagai ekosistem web terpadu dengan arsitektur *monorepo*:
 | Komponen | Teknologi | Direktori | Fungsi Utama |
 | :--- | :--- | :--- | :--- |
 | **Frontend** | Vite + React, Axios | `/frontend` | Web Katalog publik (pelanggan) & Web Dashboard internal (kasir/pemilik), termasuk kartu konfirmasi AI Restock dan grafik analitik. |
-| **Backend API** | Node.js + Express (`/api/v1/...`) | `/backend` | REST API transaksi, antrean pesanan, manajemen inventaris, pemotongan stok otomatis berbasis resep, perhitungan alert ROP, dan ekspor laporan. |
+| **Backend API** | Node.js + Express (`/api/v1/...`) | `/backend` | REST API transaksi, antrean pesanan, manajemen inventaris, pemotongan stok otomatis berbasis resep, perhitungan alert & rumus ROP berbasis data, analitik penjualan, serta ekspor laporan. |
 | **Database** | PostgreSQL (Supabase / Neon) | — | Penyimpanan data transaksi, daftar menu, resep bahan baku, riwayat stok, dan antrean pesanan. |
 | **AI Service** | Python + FastAPI, Scikit-Learn/PyTorch, Google Gemini API | `/ai-service` | Model kustom NLP (klasifikasi *intent* & ekstraksi entitas bahan/kuantitas) + Multimodal LLM/OCR untuk pemindaian foto nota belanja & input teks/suara. |
 | **Deployment** | Vercel / Railway / Render | — | Hosting frontend, backend Node.js, dan layanan FastAPI agar dapat diakses daring saat demo dan serah terima. |
@@ -94,12 +94,14 @@ Seluruh pengembangan fitur AI dan validasi input **wajib** mematuhi aturan berik
 
 | Nama & ID | Peran | Tanggung Jawab Utama | Fitur Tambahan / Khusus |
 | :--- | :--- | :--- | :--- |
-| **Muhammad Rafie Afkar Yunansyah** (`FS299B6Y1231`) | AI Full-Stack Developer | Pengembangan Web Dashboard Kasir, Web Katalog Publik (WhatsApp Click-to-Chat), & Antarmuka Manajemen (validasi form & *stock adjustment*). | — |
-| **Mochamad Fahrul Rizqi** (`FS313B6Y1001`) | AI Full-Stack Developer | Pembangunan REST API Backend (Node.js/Express), Basis Data (PostgreSQL), Logika Pemotongan Stok otomatis & Alert ROP. | Ekspor Laporan Penjualan (CSV/PDF) bersama tim AI untuk integrasi. |
-| **Haryo Wicaksono** (`AE299B6Y0723`) | Next-Gen AI Engineer | Pelatihan Model Kustom Ekstraksi & Klasifikasi Restock AI (membandingkan min. 2 model) + Serving FastAPI (*Main Quest*), mitigasi *rate limit*. | Input Suara (*Voice-to-Text*) Restock di dashboard. |
-| **Muhammad Faiz Adya** (`AE012B6Y1134`) | Next-Gen AI Engineer | Asisten Cerdas Input Restock berbasis Multimodal LLM & OCR Nota Belanja di dashboard dengan *guardrails* ketat. | Integrasi kartu konfirmasi interaktif NLP/OCR. |
-| **I Gede Putu Oka Pramana Putra** (`DS232B6Y0749`) | Data Science Specialist | Pembersihan & eksplorasi data historis, asistensi skema basis data, *data dictionary*, pengecekan *class imbalance* & *train/test split* dataset AI. | Standarisasi satuan bahan (gram, porsi, dll.) & imputasi data. |
-| **Titi Alfiana Pramesti** (`DS466B6X1729`) | Data Science Specialist | Analisis tren penjualan, pemodelan rekomendasi estimasi kebutuhan belanja stok (ROP), serta **Koordinator Pengujian Sistem (QA)**. | Pengelolaan *QA Test Log* (Google Sheets), GitHub Issues, & *re-testing*. |
+| **Muhammad Rafie Afkar Yunansyah** (`FS299B6Y1231`) | AI Full-Stack Developer (`feat/frontend-dashboard`) | Pengembangan Web Dashboard Kasir, Web Katalog Publik (WhatsApp Click-to-Chat), & Antarmuka Manajemen (validasi form & *stock adjustment*). | — |
+| **Mochamad Fahrul Rizqi** (`FS313B6Y1001`) | AI Full-Stack Developer (`feat/backend-api`) | Pembangunan REST API Backend (Node.js/Express), Basis Data (PostgreSQL), Logika Pemotongan Stok otomatis & Alert ROP. | Ekspor Laporan Penjualan (CSV/PDF) & integrasi proxy AI Service. |
+| **Haryo Wicaksono** (`AE299B6Y0723`) | Next-Gen AI Engineer (`feat/ai-restock-fastapi`) | Pelatihan Model Kustom Ekstraksi & Klasifikasi Restock AI (membandingkan min. 2 model) + Serving FastAPI (*Main Quest*), mitigasi *rate limit*. | Input Suara (*Voice-to-Text*) Restock di dashboard. |
+| **Muhammad Faiz Adya** (`AE012B6Y1134`) | Next-Gen AI Engineer (`feat/ai-restock-fastapi`) | Asisten Cerdas Input Restock berbasis Multimodal LLM & OCR Nota Belanja di dashboard dengan *guardrails* ketat. | Integrasi kartu konfirmasi interaktif NLP/OCR. |
+| **I Gede Putu Oka Pramana Putra** (`DS232B6Y0749`) | Data Science Specialist (`feat/backend-api`) | Kolaborasi Full Backend + Data Science: pembersihan & eksplorasi data historis UMKM, sinkronisasi skema & *seed data* PostgreSQL, *Data Dictionary*, rumus ROP berbasis data, pengembangan endpoint backend/ekspor laporan, serta validasi *class imbalance* & *train/test split* dataset AI. | Standarisasi satuan bahan (gram, butir, pcs, ml, botol) & imputasi data historis. |
+| **Titi Alfiana Pramesti** (`DS466B6X1729`) | Data Science Specialist & QA (`feat/backend-api`) | Kolaborasi Full Backend + Data Science: analisis tren penjualan, pemodelan rekomendasi estimasi kebutuhan belanja stok (ROP) di `/backend`, pengujian API backend, serta **Koordinator Pengujian Sistem (QA)**. | Pengelolaan *QA Test Log* (Google Sheets), GitHub Issues, & *re-testing*. |
+
+> **Alur Branch Git Aktif:** Seluruh pengembangan fitur paralel menggunakan 3 branch utama dari `main`: `feat/frontend-dashboard` (Rafie), `feat/backend-api` (Fahrul, Oka, & Titi), dan `feat/ai-restock-fastapi` (Haryo & Faiz). Branch `feat/ds-analytics-rop` telah ditiadakan dan dikonsolidasikan ke `feat/backend-api`.
 
 ---
 

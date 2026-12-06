@@ -1,1 +1,97 @@
 @import "tailwindcss";
+
+@theme {
+  --font-heading: "Poppins", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Roboto Mono", ui-monospace, monospace;
+
+  --color-fd-primary: #dc2626;
+  --color-fd-primary-dark: #b91c1c;
+  --color-fd-primary-soft: #fef2f2;
+  --color-fd-secondary: #ea580c;
+  --color-fd-success: #15803d;
+  --color-fd-success-dark: #166534;
+  --color-fd-ink: #171717;
+  --color-fd-muted: #525252;
+  --color-fd-line: #e5e5e5;
+  --color-fd-chip: #f5f5f5;
+  --color-fd-ground: #fafafa;
+
+  --shadow-fd-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
+  --shadow-fd-md: 0 4px 12px rgba(0, 0, 0, 0.12);
+  --shadow-fd-lg: 0 8px 24px rgba(0, 0, 0, 0.16);
+  --shadow-fd-xl: 0 12px 32px rgba(0, 0, 0, 0.2);
+  --shadow-fd-focus: 0 0 0 3px rgba(220, 38, 38, 0.25);
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 22px;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-heading);
+  }
+
+  button:not(:disabled),
+  a[href],
+  select:not(:disabled),
+  summary,
+  label[for],
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 2px solid #dc2626;
+    outline-offset: 2px;
+  }
+
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@keyframes fd-slide-in-right {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes fd-slide-in-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fd-drawer-enter {
+    animation: fd-slide-in-up 0.22s ease-out;
+  }
+  @media (min-width: 1024px) {
+    .fd-drawer-enter {
+      animation: fd-slide-in-right 0.22s ease-out;
+    }
+  }
+}

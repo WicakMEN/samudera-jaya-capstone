@@ -236,3 +236,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Codegraph
+.codegraph/
+
+# macOS Finder metadata
+.DS_Store

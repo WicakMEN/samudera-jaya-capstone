@@ -1,0 +1,11 @@
+menu_id,nama_menu,kategori,harga_idr,sumber_file,data_source
+1,Mie Ayam,Makanan,11000,IMG_20261126_175511.jpg,umkm_primary_menu
+2,"Mie Ayam Ceker, Pangsit Goreng",Makanan,13000,IMG_20261126_175511.jpg,umkm_primary_menu
+3,"Mie Ayam Bakso, Pangsit Goreng",Makanan,16000,IMG_20261126_175511.jpg,umkm_primary_menu
+4,"Mie Ayam Telor, Pangsit Goreng",Makanan,16000,IMG_20261126_175511.jpg,umkm_primary_menu
+5,Mie Bakso Kuah,Makanan,15000,IMG_20261126_175511.jpg,umkm_primary_menu
+6,"Mie Bakso Kuah Ceker, Pangsit Ayam",Makanan,17000,IMG_20261126_175511.jpg,umkm_primary_menu
+7,Mie Yamin Bakso,Makanan,15000,IMG_20261126_175511.jpg,umkm_primary_menu
+8,"Mie Yamin Bakso Ceker, Pangsit Ayam",Makanan,18000,IMG_20261126_175511.jpg,umkm_primary_menu
+9,Pangsit Ayam,Tambahan,2000,IMG_20261126_175511.jpg,umkm_primary_menu
+10,Pangsit Goreng,Tambahan,1000,IMG_20261126_175511.jpg,umkm_primary_menu
