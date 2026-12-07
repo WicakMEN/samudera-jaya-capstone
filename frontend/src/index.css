@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 @theme {
-  --font-heading: "Poppins", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-heading: "Fraunces", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Roboto Mono", ui-monospace, monospace;
 
   --color-fd-primary: #dc2626;
@@ -38,6 +38,11 @@
     font-family: var(--font-heading);
   }
 
+  h1,
+  h2 {
+    letter-spacing: -0.02em;
+  }
+
   button:not(:disabled),
   a[href],
   select:not(:disabled),
@@ -65,6 +70,18 @@
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
+
+  .ui-sans-only {
+    --font-heading: var(--font-sans);
+  }
+
+  .ui-sans-only h1,
+  .ui-sans-only h2,
+  .ui-sans-only h3,
+  .ui-sans-only h4,
+  .ui-sans-only .font-heading {
+    font-family: var(--font-sans);
+  }
 }
 
 @keyframes fd-slide-in-right {
@@ -85,9 +102,52 @@
   }
 }
 
+@keyframes fd-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fd-modal-pop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fd-fade-in-only {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
   .fd-drawer-enter {
     animation: fd-slide-in-up 0.22s ease-out;
+  }
+  .fd-fade-in {
+    animation: fd-fade-up 0.24s ease-out;
+  }
+  .fd-modal-enter {
+    animation: fd-modal-pop 0.2s ease-out;
+  }
+  .fd-backdrop-enter {
+    animation: fd-fade-in-only 0.18s ease-out;
   }
   @media (min-width: 1024px) {
     .fd-drawer-enter {

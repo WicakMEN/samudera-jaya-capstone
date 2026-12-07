@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertCircle, Clock, SearchX, ShoppingBag } from "lucide-react";
 import { fetchMenus, createOrder } from "../services/api";
-import { formatRupiah, getStoreStatus } from "../utils/format";
+import { formatRupiah, getStoreProfile, getStoreStatus } from "../utils/format";
 import CatalogHeader from "../components/catalog/CatalogHeader";
+import CatalogHero from "../components/catalog/CatalogHero";
+import StoreInfoModal from "../components/catalog/StoreInfoModal";
 import CatalogFilterSidebar, {
   EMPTY_FILTERS,
   PRICE_RANGES,
@@ -16,6 +18,8 @@ export default function CatalogPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [storeStatus, setStoreStatus] = useState(() => getStoreStatus());
+  const storeProfile = useMemo(() => getStoreProfile(), []);
+  const [storeInfoOpen, setStoreInfoOpen] = useState(false);
 
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState(EMPTY_FILTERS);
@@ -177,9 +181,9 @@ export default function CatalogPage() {
       <CatalogHeader
         search={search}
         onSearch={setSearch}
-        storeStatus={storeStatus}
         cartCount={cartCount}
         onOpenCart={() => setCartOpen(true)}
+        onOpenStoreInfo={() => setStoreInfoOpen(true)}
         categories={categories}
         activeCategories={filters.categories}
         onToggleCategory={(c) =>
@@ -193,34 +197,41 @@ export default function CatalogPage() {
         onToggleAvailable={() => setFilters((f) => ({ ...f, onlyAvailable: !f.onlyAvailable }))}
       />
 
-      <main className="max-w-6xl mx-auto px-4 pt-5 pb-28 lg:pt-8 lg:pb-12 lg:grid lg:grid-cols-[260px_1fr] lg:gap-8">
-        <CatalogFilterSidebar
-          categories={categories}
-          filters={filters}
-          onChange={setFilters}
-          className="hidden lg:block self-start sticky top-24"
+      <main className="max-w-6xl mx-auto px-4 pt-5 pb-28 lg:pt-8 lg:pb-12">
+        <CatalogHero
+          storeStatus={storeStatus}
+          storeProfile={storeProfile}
+          onOpenStoreInfo={() => setStoreInfoOpen(true)}
         />
 
-        <section aria-labelledby="menu-heading">
-          {!storeStatus.isOpen && (
-            <div
-              role="status"
-              className="mb-4 rounded-xl bg-[#FEF3C7] border border-[#F59E0B]/40 text-[#92400E] p-4 flex items-start gap-3"
-            >
-              <Clock className="w-5 h-5 mt-0.5 shrink-0" aria-hidden="true" />
-              <div className="text-sm">
-                <p className="font-semibold">Warung sedang tutup ({storeStatus.scheduleText})</p>
-                <p className="mt-0.5">
-                  Anda tetap dapat melihat daftar menu. Pemesanan dibuka kembali pukul {storeStatus.openTime} WIB.
-                </p>
-              </div>
-            </div>
-          )}
+        <div className="lg:grid lg:grid-cols-[260px_1fr] lg:gap-8">
+          <CatalogFilterSidebar
+            categories={categories}
+            filters={filters}
+            onChange={setFilters}
+            className="hidden lg:block self-start sticky top-24"
+          />
 
-          <div className="flex items-end justify-between mb-4">
-            <h1 id="menu-heading" className="text-[22px] leading-7 font-semibold">
-              Menu Samudera Jaya
-            </h1>
+          <section id="daftar-menu" aria-labelledby="menu-heading" className="scroll-mt-24">
+            {!storeStatus.isOpen && (
+              <div
+                role="status"
+                className="mb-4 rounded-xl bg-[#FEF3C7] border border-[#F59E0B]/40 text-[#92400E] p-4 flex items-start gap-3"
+              >
+                <Clock className="w-5 h-5 mt-0.5 shrink-0" aria-hidden="true" />
+                <div className="text-sm">
+                  <p className="font-semibold">Warung sedang tutup ({storeStatus.scheduleText})</p>
+                  <p className="mt-0.5">
+                    Anda tetap dapat melihat daftar menu. Pemesanan dibuka kembali pukul {storeStatus.openTime} WIB.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-end justify-between mb-4">
+              <h2 id="menu-heading" className="text-[22px] leading-7 font-semibold">
+                Daftar Menu
+              </h2>
             {!loading && !loadError && (
               <p className="text-sm text-[#525252]" aria-live="polite">
                 {visibleMenus.length} menu
@@ -286,7 +297,8 @@ export default function CatalogPage() {
               ))}
             </div>
           )}
-        </section>
+          </section>
+        </div>
       </main>
 
       {showCartBar && !cartOpen && (
@@ -334,6 +346,13 @@ export default function CatalogPage() {
           setOrderResult(null);
           setCartOpen(false);
         }}
+      />
+
+      <StoreInfoModal
+        open={storeInfoOpen}
+        onClose={() => setStoreInfoOpen(false)}
+        storeStatus={storeStatus}
+        storeProfile={storeProfile}
       />
     </div>
   );

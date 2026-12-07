@@ -1,6 +1,5 @@
-import { Search, ShoppingCart, X } from "lucide-react";
+import { Info, Search, ShoppingCart, X } from "lucide-react";
 import BrandWordmark from "../ui/BrandWordmark";
-import StatusChip from "../ui/StatusChip";
 
 function SearchBar({ value, onChange, className = "" }) {
   return (
@@ -34,9 +33,9 @@ function SearchBar({ value, onChange, className = "" }) {
 export default function CatalogHeader({
   search,
   onSearch,
-  storeStatus,
   cartCount,
   onOpenCart,
+  onOpenStoreInfo,
   categories,
   activeCategories,
   onToggleCategory,
@@ -47,28 +46,33 @@ export default function CatalogHeader({
   return (
     <header className="bg-white sticky top-0 z-30 shadow-fd-sm">
       <div className="max-w-6xl mx-auto px-4 pt-3 pb-3 lg:py-3 space-y-3 lg:space-y-0">
-        <div className="flex items-center gap-3 sm:gap-4">
+        <div className="flex items-center gap-2 sm:gap-4">
           <BrandWordmark subtitle="Mie Ayam & Bakso Yamin" size="sm" className="shrink-0" />
-          <StatusChip tone={storeStatus.isOpen ? "success" : "critical"} className="sm:hidden">
-            {storeStatus.shortLabel}
-          </StatusChip>
-          <StatusChip tone={storeStatus.isOpen ? "success" : "critical"} className="hidden sm:inline-flex">
-            {storeStatus.badgeLabel}
-          </StatusChip>
           <SearchBar value={search} onChange={onSearch} className="hidden lg:block flex-1 max-w-xl mx-auto" />
-          <button
-            type="button"
-            onClick={onOpenCart}
-            aria-label={`Buka keranjang pesanan, ${cartCount} item`}
-            className="relative ml-auto w-11 h-11 rounded-full flex items-center justify-center text-[#171717] hover:bg-[#F5F5F5]"
-          >
-            <ShoppingCart className="w-6 h-6" aria-hidden="true" />
-            {cartCount > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 min-w-[20px] h-5 px-1 rounded-full bg-[#DC2626] text-white text-xs font-bold flex items-center justify-center">
-                {cartCount}
-              </span>
-            )}
-          </button>
+          <div className="ml-auto flex items-center gap-1">
+            <button
+              type="button"
+              onClick={onOpenStoreInfo}
+              aria-label="Info lokasi dan jam buka warung"
+              className="min-h-[44px] px-2.5 sm:px-3.5 rounded-xl flex items-center gap-1.5 text-sm font-medium text-[#171717] hover:bg-[#F5F5F5]"
+            >
+              <Info className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />
+              <span className="hidden sm:inline">Info Warung</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenCart}
+              aria-label={`Buka keranjang pesanan, ${cartCount} item`}
+              className="relative w-11 h-11 rounded-full flex items-center justify-center text-[#171717] hover:bg-[#F5F5F5]"
+            >
+              <ShoppingCart className="w-6 h-6" aria-hidden="true" />
+              {cartCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[20px] h-5 px-1 rounded-full bg-[#DC2626] text-white text-xs font-bold flex items-center justify-center">
+                  {cartCount}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
 
         <div className="lg:hidden space-y-3">

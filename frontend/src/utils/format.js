@@ -3,6 +3,8 @@ export const MAX_OCR_IMAGE_BYTES = 5 * 1024 * 1024;
 export const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 export const DEFAULT_OPEN_TIME = "11:00";
 export const DEFAULT_CLOSE_TIME = "20:30";
+export const DEFAULT_HERO_IMAGE =
+  "https://images.unsplash.com/photo-1585032226651-759b368d7246?auto=format&fit=crop&w=1200&q=80";
 
 const WIB_FORMATTER = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Asia/Jakarta",
@@ -59,6 +61,34 @@ export const getStockStatus = (ingredient) => {
     return { key: "low", label: "Stok Tipis", tone: "error", sortRank: 1 };
   }
   return { key: "ok", label: "Aman", tone: "success", sortRank: 2 };
+};
+
+function isSafeHttpsUrl(raw) {
+  const val = String(raw || "").trim();
+  return /^https:\/\/.+/i.test(val) ? val : "";
+}
+
+function isSafeMapsEmbedUrl(raw) {
+  const val = String(raw || "").trim();
+  return /^https:\/\/(www\.google\.com\/maps\/embed|maps\.google\.com\/)/i.test(val) ? val : "";
+}
+
+export const getStoreProfile = (overrides = {}) => {
+  const env = typeof import.meta !== "undefined" && import.meta.env ? import.meta.env : {};
+  const address = String(overrides.address ?? env.VITE_STORE_ADDRESS ?? "").trim();
+  const mapsHref = isSafeHttpsUrl(overrides.mapsUrl ?? env.VITE_STORE_MAPS_URL);
+  const mapsEmbedSrc = isSafeMapsEmbedUrl(overrides.mapsEmbedUrl ?? env.VITE_STORE_MAPS_EMBED_URL);
+  const heroImage = String(overrides.heroImage ?? env.VITE_STORE_HERO_IMAGE ?? "").trim() || DEFAULT_HERO_IMAGE;
+
+  return {
+    address,
+    mapsHref,
+    mapsEmbedSrc,
+    heroImage,
+    hasAddress: Boolean(address),
+    hasMaps: Boolean(mapsHref),
+    hasMapsEmbed: Boolean(mapsEmbedSrc)
+  };
 };
 
 export const formatRupiah = (amount) => `Rp${Number(amount || 0).toLocaleString("id-ID")}`;

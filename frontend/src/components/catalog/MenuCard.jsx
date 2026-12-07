@@ -10,7 +10,7 @@ export default function MenuCard({ menu, qty, onChangeQty, priority = false, sto
   const disabledAdd = soldOut || storeClosed;
 
   return (
-    <article className="bg-white rounded-xl shadow-fd-sm overflow-hidden flex flex-row sm:flex-col">
+    <article className="bg-white rounded-xl shadow-fd-sm motion-safe:transition-shadow motion-safe:duration-200 hover:shadow-fd-md overflow-hidden flex flex-row sm:flex-col">
       <div className="w-32 sm:w-full shrink-0 aspect-square sm:aspect-[4/3] bg-[#F5F5F5] relative">
         {imgFailed || !menu.image_url ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-[#525252]">

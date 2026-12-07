@@ -12,6 +12,7 @@ import CashierTab from "../components/dashboard/CashierTab";
 import InventoryTab from "../components/dashboard/InventoryTab";
 import AiRestockTab from "../components/dashboard/AiRestockTab";
 import AnalyticsTab from "../components/dashboard/AnalyticsTab";
+import OnboardingTour, { TOUR_STORAGE_KEY } from "../components/dashboard/OnboardingTour";
 
 export default function DashboardPage() {
   const navigate = useNavigate();
@@ -27,6 +28,13 @@ export default function DashboardPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [banner, setBanner] = useState(null);
   const [restockPrefill, setRestockPrefill] = useState(null);
+  const [tourOpen, setTourOpen] = useState(() => {
+    try {
+      return localStorage.getItem(TOUR_STORAGE_KEY) !== "true";
+    } catch {
+      return false;
+    }
+  });
   const refreshSeqRef = useRef(0);
   const analyticsSeqRef = useRef(0);
 
@@ -113,21 +121,32 @@ export default function DashboardPage() {
     setRestockPrefill(prefill ? { ...prefill, nonce: Date.now() } : { nonce: Date.now() });
   };
 
+  const finishTour = useCallback(() => {
+    try {
+      localStorage.setItem(TOUR_STORAGE_KEY, "true");
+    } catch {
+      // Ignore storage errors in restricted browsing modes
+    }
+    setTourOpen(false);
+  }, []);
+
   return (
-    <DashboardShell
-      activeTab={activeTab}
-      onChangeTab={setActiveTab}
-      counts={counts}
-      lowStockAlerts={lowStockAlerts}
-      banner={banner}
-      onDismissBanner={() => setBanner(null)}
-      onRefresh={() => refreshAll()}
-      refreshing={refreshing}
-      onLogout={() => {
-        logoutAdmin();
-        navigate("/login", { replace: true });
-      }}
-    >
+    <div className="ui-sans-only">
+      <DashboardShell
+        activeTab={activeTab}
+        onChangeTab={setActiveTab}
+        counts={counts}
+        lowStockAlerts={lowStockAlerts}
+        banner={banner}
+        onDismissBanner={() => setBanner(null)}
+        onRefresh={() => refreshAll()}
+        refreshing={refreshing}
+        onOpenGuide={() => setTourOpen(true)}
+        onLogout={() => {
+          logoutAdmin();
+          navigate("/login", { replace: true });
+        }}
+      >
       {activeTab === "kasir" && (
         <CashierTab
           menus={menus}
@@ -168,6 +187,8 @@ export default function DashboardPage() {
           onRestockNow={(r) => goManualRestock({ ingredientId: r.ingredient_id, quantity: r.recommended_buy_qty })}
         />
       )}
-    </DashboardShell>
+      </DashboardShell>
+      <OnboardingTour open={tourOpen} onClose={finishTour} onComplete={finishTour} onSelectTab={setActiveTab} />
+    </div>
   );
 }

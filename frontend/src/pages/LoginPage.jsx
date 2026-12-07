@@ -38,7 +38,7 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center px-4 py-8">
+    <div className="ui-sans-only min-h-screen bg-[#FAFAFA] flex items-center justify-center px-4 py-8">
       <main className="w-full max-w-md bg-white rounded-2xl shadow-fd-md border border-[#E5E5E5] p-6 sm:p-8 space-y-6">
         <BrandWordmark size="lg" />
         <div>
