@@ -1,4 +1,4 @@
-import { Search, ShoppingCart, X } from "lucide-react";
+import { MapPin, ReceiptText, Search, ShoppingCart, X } from "lucide-react";
 import BrandWordmark from "../ui/BrandWordmark";
 import StatusChip from "../ui/StatusChip";
 
@@ -36,7 +36,9 @@ export default function CatalogHeader({
   onSearch,
   storeStatus,
   cartCount,
+  receiptCount = 0,
   onOpenCart,
+  onOpenReceipts,
   categories,
   activeCategories,
   onToggleCategory,
@@ -56,11 +58,32 @@ export default function CatalogHeader({
             {storeStatus.badgeLabel}
           </StatusChip>
           <SearchBar value={search} onChange={onSearch} className="hidden lg:block flex-1 max-w-xl mx-auto" />
+          <a
+            href="#lokasi-warung"
+            className="hidden sm:inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-full border border-[#E5E5E5] text-xs font-semibold text-[#171717] hover:bg-[#F5F5F5] shrink-0"
+          >
+            <MapPin className="w-3.5 h-3.5 text-[#DC2626]" aria-hidden="true" />
+            Lokasi &amp; GPS
+          </a>
+          {receiptCount > 0 && (
+            <button
+              type="button"
+              onClick={onOpenReceipts}
+              className="relative inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-full border border-[#E5E5E5] text-xs font-semibold text-[#171717] hover:bg-[#F5F5F5] shrink-0"
+              aria-label={`Lihat Nota Pembelian (${receiptCount})`}
+            >
+              <ReceiptText className="w-4 h-4 text-[#15803D]" aria-hidden="true" />
+              <span className="hidden sm:inline">Nota</span>
+              <span className="px-1.5 py-0.5 rounded-full bg-[#DCFCE7] text-[#166534] text-[10px] font-bold">
+                {receiptCount}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenCart}
             aria-label={`Buka keranjang pesanan, ${cartCount} item`}
-            className="relative ml-auto w-11 h-11 rounded-full flex items-center justify-center text-[#171717] hover:bg-[#F5F5F5]"
+            className="relative ml-auto lg:ml-0 w-11 h-11 rounded-full flex items-center justify-center text-[#171717] hover:bg-[#F5F5F5]"
           >
             <ShoppingCart className="w-6 h-6" aria-hidden="true" />
             {cartCount > 0 && (

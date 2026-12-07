@@ -1,27 +1,35 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   fetchMenus,
+  fetchAdminPromos,
+  fetchRecipes,
   fetchOrders,
   fetchIngredients,
+  fetchStockLogs,
   fetchAnalyticsSummary,
   logoutAdmin
 } from "../services/api";
 import DashboardShell from "../components/dashboard/DashboardShell";
 import CashierTab from "../components/dashboard/CashierTab";
+import MenuTab from "../components/dashboard/MenuTab";
 import InventoryTab from "../components/dashboard/InventoryTab";
 import AiRestockTab from "../components/dashboard/AiRestockTab";
-import AnalyticsTab from "../components/dashboard/AnalyticsTab";
+
+const AnalyticsTab = lazy(() => import("../components/dashboard/AnalyticsTab"));
 
 export default function DashboardPage() {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState("kasir");
   const [menus, setMenus] = useState([]);
+  const [promos, setPromos] = useState([]);
+  const [recipes, setRecipes] = useState({});
   const [orders, setOrders] = useState([]);
   const [ingredients, setIngredients] = useState([]);
+  const [stockLogs, setStockLogs] = useState([]);
   const [analytics, setAnalytics] = useState(null);
   const [analyticsError, setAnalyticsError] = useState("");
-  const [days, setDays] = useState(7);
+  const [analyticsFilter, setAnalyticsFilter] = useState({ days: 7, startDate: "", endDate: "" });
   const [loading, setLoading] = useState(true);
   const [analyticsLoading, setAnalyticsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -33,21 +41,27 @@ export default function DashboardPage() {
   const notify = useCallback((type, text) => setBanner({ type, text }), []);
 
   const refreshAll = useCallback(
-    async (d = days) => {
+    async (filterOverride = analyticsFilter) => {
       const seq = ++refreshSeqRef.current;
       try {
         setRefreshing(true);
-        const [mRes, oRes, ingRes, anaRes] = await Promise.allSettled([
+        const [mRes, pRes, recRes, oRes, ingRes, logRes, anaRes] = await Promise.allSettled([
           fetchMenus(),
+          fetchAdminPromos(),
+          fetchRecipes(),
           fetchOrders(),
           fetchIngredients(),
-          fetchAnalyticsSummary(d)
+          fetchStockLogs(30),
+          fetchAnalyticsSummary(filterOverride)
         ]);
         if (seq !== refreshSeqRef.current) return;
 
         if (mRes.status === "fulfilled" && Array.isArray(mRes.value)) setMenus(mRes.value);
+        if (pRes.status === "fulfilled" && Array.isArray(pRes.value)) setPromos(pRes.value);
+        if (recRes.status === "fulfilled" && recRes.value) setRecipes(recRes.value);
         if (oRes.status === "fulfilled" && Array.isArray(oRes.value)) setOrders(oRes.value);
         if (ingRes.status === "fulfilled" && Array.isArray(ingRes.value)) setIngredients(ingRes.value);
+        if (logRes.status === "fulfilled" && Array.isArray(logRes.value)) setStockLogs(logRes.value);
 
         if (anaRes.status === "fulfilled" && anaRes.value) {
           setAnalytics(anaRes.value);
@@ -72,7 +86,7 @@ export default function DashboardPage() {
         }
       }
     },
-    [days]
+    [analyticsFilter]
   );
 
   useEffect(() => {
@@ -80,18 +94,26 @@ export default function DashboardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function changeDays(d) {
-    setDays(d);
+  async function changeAnalyticsFilter(nextFilter) {
+    const merged = typeof nextFilter === "object" && nextFilter !== null
+      ? nextFilter
+      : { days: nextFilter, startDate: "", endDate: "" };
+    setAnalyticsFilter(merged);
+    if (merged.startDate && merged.endDate && merged.startDate > merged.endDate) {
+      notify("error", "Tanggal mulai tidak boleh lebih besar dari tanggal akhir.");
+      return;
+    }
     const seq = ++analyticsSeqRef.current;
     try {
       setAnalyticsLoading(true);
       setAnalyticsError("");
-      const data = await fetchAnalyticsSummary(d);
+      const data = await fetchAnalyticsSummary(merged);
       if (seq === analyticsSeqRef.current) setAnalytics(data);
-    } catch {
+    } catch (err) {
       if (seq === analyticsSeqRef.current) {
-        setAnalyticsError("Data analitik belum bisa dimuat. Coba lagi.");
-        notify("error", "Data analitik belum bisa dimuat. Coba lagi.");
+        const msg = err.response?.data?.error?.message || "Data analitik belum bisa dimuat. Coba lagi.";
+        setAnalyticsError(msg);
+        notify("error", msg);
       }
     } finally {
       if (seq === analyticsSeqRef.current) setAnalyticsLoading(false);
@@ -139,9 +161,21 @@ export default function DashboardPage() {
           onGoInventory={() => setActiveTab("inventaris")}
         />
       )}
+      {activeTab === "menu" && (
+        <MenuTab
+          menus={menus}
+          promos={promos}
+          ingredients={ingredients}
+          recipes={recipes}
+          loading={loading}
+          notify={notify}
+          refresh={refreshAll}
+        />
+      )}
       {activeTab === "inventaris" && (
         <InventoryTab
           ingredients={ingredients}
+          stockLogs={stockLogs}
           loading={loading}
           notify={notify}
           refresh={refreshAll}
@@ -150,23 +184,39 @@ export default function DashboardPage() {
       )}
       {activeTab === "ai-restock" && (
         <AiRestockTab
+          menus={menus}
+          promos={promos}
           ingredients={ingredients}
+          analytics={analytics}
+          recommendations={analytics?.restock_recommendations || []}
+          stockLogs={stockLogs}
           notify={notify}
           refresh={refreshAll}
           onSwitchToManualRestock={() => goManualRestock()}
         />
       )}
       {activeTab === "analitik" && (
-        <AnalyticsTab
-          analytics={analytics}
-          loading={analyticsLoading}
-          error={analyticsError}
-          days={days}
-          onChangeDays={changeDays}
-          onRetry={() => changeDays(days)}
-          onGoCashier={() => setActiveTab("kasir")}
-          onRestockNow={(r) => goManualRestock({ ingredientId: r.ingredient_id, quantity: r.recommended_buy_qty })}
-        />
+        <Suspense
+          fallback={
+            <div className="grid gap-4 md:grid-cols-3">
+              {[1, 2, 3].map((n) => (
+                <div key={n} className="h-24 rounded-xl bg-[#F5F5F5] animate-pulse" />
+              ))}
+            </div>
+          }
+        >
+          <AnalyticsTab
+            analytics={analytics}
+            loading={analyticsLoading}
+            error={analyticsError}
+            filter={analyticsFilter}
+            onChangeFilter={changeAnalyticsFilter}
+            onRetry={() => changeAnalyticsFilter(analyticsFilter)}
+            onGoCashier={() => setActiveTab("kasir")}
+            onRestockNow={(r) => goManualRestock({ ingredientId: r.ingredient_id, quantity: r.recommended_buy_qty })}
+            notify={notify}
+          />
+        </Suspense>
       )}
     </DashboardShell>
   );

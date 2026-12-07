@@ -1,10 +1,30 @@
 import { useEffect, useMemo, useState } from "react";
-import { Minus, Plus, Banknote, QrCode, Landmark, AlertTriangle } from "lucide-react";
-import { createOfflineTransaction, updateOrderStatus } from "../../services/api";
-import { formatRupiah, formatDateTime } from "../../utils/format";
+import {
+  AlertTriangle,
+  Banknote,
+  CalendarClock,
+  CheckCircle2,
+  ExternalLink,
+  Eye,
+  KeyRound,
+  Landmark,
+  MapPin,
+  Minus,
+  Plus,
+  QrCode,
+  ShieldAlert,
+  ShieldCheck,
+  Store,
+  Truck,
+  X
+} from "lucide-react";
+import { createOfflineTransaction, updateOrderStatus, verifyOrderPayment } from "../../services/api";
+import { formatRupiah, formatDateTime, resolveMediaUrl } from "../../utils/format";
+import { DEFAULT_STORE_LOCATION } from "../catalog/StoreLocationMap";
 import StatusChip from "../ui/StatusChip";
 import FormField from "../ui/FormField";
 import ConfirmDialog from "../ui/ConfirmDialog";
+import DatePickerField from "../ui/DatePickerField";
 
 const FILTERS = ["Semua", "Menunggu Konfirmasi", "Selesai", "Dibatalkan"];
 const STATUS_TONE = { "Menunggu Konfirmasi": "warning", Selesai: "success", Dibatalkan: "error" };
@@ -24,7 +44,10 @@ export default function CashierTab({
   onGoInventory
 }) {
   const [filter, setFilter] = useState("Semua");
+  const [dateStart, setDateStart] = useState("");
+  const [dateEnd, setDateEnd] = useState("");
   const [cancelTarget, setCancelTarget] = useState(null);
+  const [proofPreviewOrder, setProofPreviewOrder] = useState(null);
   const [busyId, setBusyId] = useState(null);
 
   const [cart, setCart] = useState({});
@@ -69,7 +92,15 @@ export default function CashierTab({
     return c;
   }, [orders]);
 
-  const visibleOrders = filter === "Semua" ? orders : orders.filter((o) => o.status === filter);
+  const visibleOrders = useMemo(() => {
+    return orders.filter((o) => {
+      if (filter !== "Semua" && o.status !== filter) return false;
+      const dayKey = String(o.created_at || "").slice(0, 10);
+      if (dateStart && (!dayKey || dayKey < dateStart)) return false;
+      if (dateEnd && (!dayKey || dayKey > dateEnd)) return false;
+      return true;
+    });
+  }, [orders, filter, dateStart, dateEnd]);
 
   const posItems = Object.entries(cart)
     .map(([id, quantity]) => ({ menu: menus.find((m) => m.id === Number(id)), quantity }))
@@ -86,6 +117,26 @@ export default function CashierTab({
       else copy[menu.id] = next;
       return copy;
     });
+  }
+
+  async function handlePaymentDecision(orderId, action) {
+    if (queueBusy) return;
+    try {
+      setBusyId(orderId);
+      await verifyOrderPayment(orderId, action);
+      notify(
+        "success",
+        action === "approve"
+          ? `Pembayaran pesanan #${orderId} terverifikasi LUNAS.`
+          : `Bukti pembayaran pesanan #${orderId} ditolak dan pesanan dibatalkan.`
+      );
+      setProofPreviewOrder(null);
+      await refresh();
+    } catch (err) {
+      notify("error", err.response?.data?.error?.message || "Gagal memperbarui status pembayaran.");
+    } finally {
+      setBusyId(null);
+    }
   }
 
   async function complete(orderId) {
@@ -187,6 +238,35 @@ export default function CashierTab({
           ))}
         </div>
 
+        <div className="flex flex-wrap items-end gap-2">
+          <DatePickerField
+            label="Dari tanggal"
+            value={dateStart}
+            maxDate={dateEnd || undefined}
+            onChange={setDateStart}
+            className="w-40"
+          />
+          <DatePickerField
+            label="Sampai tanggal"
+            value={dateEnd}
+            minDate={dateStart || undefined}
+            onChange={setDateEnd}
+            className="w-40"
+          />
+          {(dateStart || dateEnd) && (
+            <button
+              type="button"
+              onClick={() => {
+                setDateStart("");
+                setDateEnd("");
+              }}
+              className="min-h-[42px] px-3 rounded-xl border border-[#E5E5E5] text-xs font-medium text-[#525252] hover:bg-[#F5F5F5]"
+            >
+              Reset Tanggal
+            </button>
+          )}
+        </div>
+
         {loading ? (
           <div role="status">
             <p className="text-sm text-[#525252] mb-2">Memuat antrean pesanan...</p>
@@ -209,46 +289,176 @@ export default function CashierTab({
           </div>
         ) : (
           <ul className="space-y-3">
-            {visibleOrders.map((ord) => (
-              <li key={ord.order_id} className="rounded-xl border border-[#E5E5E5] p-4 space-y-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-[13px] font-medium">{ord.order_code}</span>
-                  <StatusChip tone={STATUS_TONE[ord.status] || "neutral"}>{ord.status}</StatusChip>
-                  <StatusChip tone={ord.channel === "online_katalog" ? "info" : "neutral"}>
-                    {ord.channel === "online_katalog" ? "Online Katalog" : "Offline Kasir"}
-                  </StatusChip>
-                  <span className="text-xs text-[#525252] ml-auto">{formatDateTime(ord.created_at)}</span>
-                </div>
-                <div className="text-sm space-y-1">
-                  <p className="font-medium">{ord.customer_name}</p>
-                  <p className="text-[#525252]">{ord.items.map((i) => `${i.menu_name} x${i.quantity}`).join(", ")}</p>
-                  {ord.notes && <p className="text-[#525252]">Catatan: {ord.notes}</p>}
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-lg font-bold">{formatRupiah(ord.total_amount)}</span>
-                  {ord.status === "Menunggu Konfirmasi" && (
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setCancelTarget(ord)}
-                        disabled={queueBusy}
-                        className="min-h-[44px] px-4 rounded-xl border border-[#E5E5E5] text-sm font-semibold text-[#525252] hover:bg-[#F5F5F5] disabled:opacity-40"
-                      >
-                        Batalkan
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => complete(ord.order_id)}
-                        disabled={queueBusy}
-                        className="min-h-[44px] px-5 rounded-full bg-[#15803D] text-white text-sm font-semibold hover:bg-[#166534] disabled:opacity-40"
-                      >
-                        {busyId === ord.order_id ? "Memproses..." : "Tandai Selesai"}
-                      </button>
+            {visibleOrders.map((ord) => {
+              const mode = ord.fulfillment_type || "pickup_now";
+              const needsPrepay = mode === "delivery" || mode === "scheduled_pickup";
+              const payStatus = ord.payment_status || (ord.channel === "offline_kasir" ? "Lunas" : "Belum Bayar");
+              const payTone =
+                payStatus === "Lunas"
+                  ? "success"
+                  : payStatus === "Ditolak"
+                    ? "error"
+                    : payStatus === "Menunggu Verifikasi"
+                      ? "warning"
+                      : "neutral";
+              const canComplete = !needsPrepay || payStatus === "Lunas";
+              const proofUrl = resolveMediaUrl(ord.payment_proof_url);
+              const mapsDirUrl =
+                Number.isFinite(ord.buyer_lat) && Number.isFinite(ord.buyer_lng)
+                  ? `https://www.google.com/maps/dir/?api=1&origin=${DEFAULT_STORE_LOCATION.lat},${DEFAULT_STORE_LOCATION.lng}&destination=${ord.buyer_lat},${ord.buyer_lng}`
+                  : "";
+
+              return (
+                <li key={ord.order_id} className="rounded-xl border border-[#E5E5E5] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[13px] font-medium">{ord.order_code}</span>
+                    <StatusChip tone={STATUS_TONE[ord.status] || "neutral"}>{ord.status}</StatusChip>
+                    <StatusChip tone={ord.channel === "online_katalog" ? "info" : "neutral"}>
+                      {ord.channel === "online_katalog" ? "Online Katalog" : "Offline Kasir"}
+                    </StatusChip>
+                    {ord.channel === "online_katalog" && (
+                      <StatusChip tone={mode === "delivery" ? "warning" : mode === "scheduled_pickup" ? "info" : "neutral"}>
+                        {mode === "delivery"
+                          ? `Diantar${ord.distance_km !== null ? ` (${ord.distance_km} km)` : ""}`
+                          : mode === "scheduled_pickup"
+                            ? "Ambil Terjadwal"
+                            : "Ambil Langsung"}
+                      </StatusChip>
+                    )}
+                    {ord.payment_method && (
+                      <StatusChip tone={payTone}>
+                        {String(ord.payment_method).toUpperCase()} • {payStatus}
+                      </StatusChip>
+                    )}
+                    <span className="text-xs text-[#525252] ml-auto">{formatDateTime(ord.created_at)}</span>
+                  </div>
+
+                  <div className="text-sm space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-medium">{ord.customer_name}</p>
+                      {ord.pickup_pin && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F5F5F5] font-mono text-xs font-bold text-[#171717]">
+                          <KeyRound className="w-3 h-3 text-[#DC2626]" />
+                          PIN: {ord.pickup_pin}
+                        </span>
+                      )}
+                      {ord.customer_phone && (
+                        <a
+                          href={`https://wa.me/${ord.customer_phone}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs font-semibold text-[#15803D] hover:underline"
+                        >
+                          WA: +{ord.customer_phone}
+                        </a>
+                      )}
                     </div>
-                  )}
-                </div>
-              </li>
-            ))}
+
+                    {ord.scheduled_at && (
+                      <p className="text-xs font-semibold text-[#B91C1C] flex flex-wrap items-center gap-1.5">
+                        <CalendarClock className="w-3.5 h-3.5" />
+                        <span>Jadwal {mode === "delivery" ? "Antar" : "Ambil"}: {ord.scheduled_at}</span>
+                        {ord.scheduled_at.slice(0, 10) > new Date().toISOString().slice(0, 10) && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-[10px] font-bold">
+                            Jadwal Mendatang • Siapkan Mendekati Hari H
+                          </span>
+                        )}
+                      </p>
+                    )}
+
+                    {mode === "delivery" && (
+                      <div className="text-xs text-[#525252] flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="w-3.5 h-3.5 text-[#2563EB]" />
+                          {ord.delivery_address || "Pin GPS Pembeli"}
+                        </span>
+                        {mapsDirUrl && (
+                          <a
+                            href={mapsDirUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-semibold text-[#2563EB] hover:underline"
+                          >
+                            Rute Google Maps
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                    )}
+
+                    <p className="text-[#525252]">
+                      {ord.items.map((i) => `${i.menu_name} x${i.quantity}`).join(", ")}
+                      {ord.delivery_fee > 0 ? ` + Ongkir (${formatRupiah(ord.delivery_fee)})` : ""}
+                    </p>
+                    {ord.notes && <p className="text-[#525252]">Catatan: {ord.notes}</p>}
+
+                    {proofUrl && (
+                      <div className="pt-1 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setProofPreviewOrder(ord)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E5E5E5] bg-[#FAFAFA] text-xs font-semibold text-[#171717] hover:bg-[#F5F5F5]"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-[#2563EB]" />
+                          Lihat Bukti Pembayaran
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-lg font-bold">{formatRupiah(ord.total_amount)}</span>
+                    {ord.status === "Menunggu Konfirmasi" && (
+                      <div className="flex flex-wrap gap-2">
+                        {needsPrepay && payStatus !== "Lunas" && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handlePaymentDecision(ord.order_id, "reject")}
+                              disabled={queueBusy}
+                              className="min-h-[42px] px-3.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-xs font-semibold text-[#B91C1C] hover:bg-[#FEE2E2] disabled:opacity-40 inline-flex items-center gap-1"
+                            >
+                              <ShieldAlert className="w-3.5 h-3.5" />
+                              Tolak Bukti
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handlePaymentDecision(ord.order_id, "approve")}
+                              disabled={queueBusy}
+                              className="min-h-[42px] px-3.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold hover:bg-[#1D4ED8] disabled:opacity-40 inline-flex items-center gap-1"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              Verifikasi Lunas
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setCancelTarget(ord)}
+                          disabled={queueBusy}
+                          className="min-h-[42px] px-4 rounded-xl border border-[#E5E5E5] text-xs font-semibold text-[#525252] hover:bg-[#F5F5F5] disabled:opacity-40"
+                        >
+                          Batalkan
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => complete(ord.order_id)}
+                          disabled={queueBusy || !canComplete}
+                          title={!canComplete ? "Verifikasi pembayaran hingga Lunas terlebih dahulu" : undefined}
+                          className="min-h-[42px] px-4 rounded-full bg-[#15803D] text-white text-xs font-semibold hover:bg-[#166534] disabled:opacity-40"
+                        >
+                          {busyId === ord.order_id
+                            ? "Memproses..."
+                            : !canComplete
+                              ? "Perlu Verifikasi Bayar"
+                              : "Tandai Selesai"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
@@ -404,6 +614,56 @@ export default function CashierTab({
         onConfirm={confirmCancel}
         onCancel={() => setCancelTarget(null)}
       />
+
+      {proofPreviewOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-fd-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">
+                Bukti Pembayaran • {proofPreviewOrder.order_code}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setProofPreviewOrder(null)}
+                aria-label="Tutup pratinjau"
+                className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[#F5F5F5]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <img
+              src={resolveMediaUrl(proofPreviewOrder.payment_proof_url)}
+              alt={`Bukti bayar ${proofPreviewOrder.order_code}`}
+              className="w-full max-h-80 object-contain rounded-xl border border-[#E5E5E5] bg-[#FAFAFA]"
+            />
+            <div className="text-xs text-[#525252] flex justify-between">
+              <span>Total Tagihan: <strong>{formatRupiah(proofPreviewOrder.total_amount)}</strong></span>
+              <span>Metode: <strong>{String(proofPreviewOrder.payment_method || "-").toUpperCase()}</strong></span>
+            </div>
+            {proofPreviewOrder.status === "Menunggu Konfirmasi" && proofPreviewOrder.payment_status !== "Lunas" && (
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={queueBusy}
+                  onClick={() => handlePaymentDecision(proofPreviewOrder.order_id, "reject")}
+                  className="flex-1 min-h-[42px] rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-xs font-bold text-[#B91C1C]"
+                >
+                  Tolak Bukti
+                </button>
+                <button
+                  type="button"
+                  disabled={queueBusy}
+                  onClick={() => handlePaymentDecision(proofPreviewOrder.order_id, "approve")}
+                  className="flex-1 min-h-[42px] rounded-full bg-[#15803D] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  Verifikasi Lunas
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -221,7 +221,7 @@ async def _request_with_retry(
 
 
 async def _call_gemini_vision(image_bytes: bytes, mime_type: str, api_key: str) -> Dict[str, Any]:
-    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     b64_data = base64.b64encode(image_bytes).decode("utf-8")
 
@@ -247,7 +247,10 @@ async def _call_gemini_vision(image_bytes: bytes, mime_type: str, api_key: str) 
     if not candidates:
         raise OCRUpstreamError("Gemini Vision tidak mengembalikan kandidat jawaban.")
     parts = candidates[0].get("content", {}).get("parts", [])
-    raw_text = parts[0].get("text", "") if parts else ""
+    raw_text = next(
+        (p.get("text", "") for p in reversed(parts) if not p.get("thought") and p.get("text")),
+        parts[0].get("text", "") if parts else "",
+    )
     if not raw_text.strip():
         raise OCRUpstreamError("Gemini Vision mengembalikan teks kosong.")
 
@@ -294,8 +297,14 @@ async def _call_groq_vision(image_bytes: bytes, mime_type: str, api_key: str) ->
 
 
 async def parse_receipt_image(image_bytes: bytes, mime_type: str = "image/jpeg") -> Dict[str, Any]:
-    """Memvalidasi gambar nota dan mengekstrak item terstruktur via Gemini Vision + fallback Groq Vision."""
+    """Memvalidasi gambar nota dan mengekstrak item terstruktur via Gemini/Groq Vision sesuai preferensi."""
     clean_mime = validate_image_upload(image_bytes, mime_type)
+
+    pref = os.getenv("AI_PROVIDER_PREFERENCE", "auto").strip().lower()
+    if pref == "local_only":
+        raise OCRNotConfiguredError(
+            "Mode AI saat ini diatur ke 'local_only'. Ubah ke Auto/Gemini/Groq di Pengaturan AI untuk memindai foto nota."
+        )
 
     gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
@@ -305,6 +314,19 @@ async def parse_receipt_image(image_bytes: bytes, mime_type: str = "image/jpeg")
         )
 
     await _throttle_ocr()
+
+    if pref == "groq" and groq_key:
+        try:
+            return await _call_groq_vision(image_bytes, clean_mime, groq_key)
+        except (OCRRateLimitError, OCRUpstreamError) as primary_exc:
+            if gemini_key:
+                result = await _call_gemini_vision(image_bytes, clean_mime, gemini_key)
+                result["warnings"].append(f"Groq Vision dialihkan ke fallback Gemini Vision ({primary_exc}).")
+                return result
+            raise
+
+    if pref == "gemini" and gemini_key:
+        return await _call_gemini_vision(image_bytes, clean_mime, gemini_key)
 
     if gemini_key:
         try:
@@ -318,4 +340,82 @@ async def parse_receipt_image(image_bytes: bytes, mime_type: str = "image/jpeg")
                 return result
             raise
 
+    if not groq_key:
+        raise OCRNotConfiguredError("API key provider yang dipilih belum diisi.")
     return await _call_groq_vision(image_bytes, clean_mime, groq_key)
+
+
+def _build_text_extraction_prompt(text: str) -> str:
+    known_list = ", ".join(
+        f"{entry['name']} ({entry['standard_unit']})" for entry in get_known_ingredients_summary()
+    )
+    return (
+        "Anda adalah asisten ekstraksi restock bahan baku untuk UMKM Mie Ayam & Bakso Samudera Jaya.\n"
+        f"Daftar bahan baku awal UMKM (sebagai referensi, namun BUKAN batasan — bahan dapur/kuliner baru seperti bawang putih, cabai, minyak goreng, saus, garam, dll. JUGA VALID): {known_list}.\n\n"
+        "Tugas Anda:\n"
+        "1. Tentukan `is_receipt`: true jika teks adalah catatan belanja/restock bahan baku makanan, minuman, bumbu, atau perlengkapan kemasan kuliner yang jelas menyebut minimal satu nama bahan DAN jumlahnya.\n"
+        "2. Jika teks ambigu tanpa jumlah/bahan spesifik (mis. 'beli bahan di pasar'), atau di luar konteks kuliner/dapur (mis. elektronik, pakaian, BBM, pertanyaan umum), set `is_receipt: false` dan `items: []`.\n"
+        "3. Ekstrak setiap bahan ke array `items` berisi `{raw_name, quantity, unit, confidence}` (0.0 - 1.0).\n"
+        "4. Abaikan angka harga (Rp/rb/ribu/k). Kembalikan JSON valid SAJA.\n\n"
+        f"Teks pengguna: {text}"
+    )
+
+
+async def parse_restock_text_with_llm(text: str) -> Dict[str, Any] | None:
+    """Fallback LLM untuk kalimat restock bahasa alami yang tidak tertangkap regex lokal."""
+    pref = os.getenv("AI_PROVIDER_PREFERENCE", "auto").strip().lower()
+    if pref == "local_only":
+        return None
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not gemini_key and not groq_key:
+        return None
+
+    prompt = _build_text_extraction_prompt(text)
+    order = ["groq", "gemini"] if pref == "groq" else (["gemini"] if pref == "gemini" else ["gemini", "groq"])
+    for provider in order:
+        if provider == "gemini" and gemini_key:
+            try:
+                model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+                payload = {
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {
+                        "temperature": 0.0,
+                        "responseMimeType": "application/json",
+                        "responseSchema": RECEIPT_RESPONSE_SCHEMA,
+                    },
+                }
+                headers = {"x-goog-api-key": gemini_key, "Content-Type": "application/json"}
+                data = await _request_with_retry(url, headers=headers, payload=payload)
+                parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
+                raw_text = next(
+                    (p.get("text", "") for p in reversed(parts) if not p.get("thought") and p.get("text")),
+                    parts[0].get("text", "") if parts else "",
+                )
+                parsed = _parse_ocr_json(raw_text)
+                parsed["provider"] = "gemini_text"
+                return parsed
+            except (OCRRateLimitError, OCRUpstreamError):
+                continue
+
+        if provider == "groq" and groq_key:
+            try:
+                model = os.getenv("GROQ_TEXT_MODEL", "llama-3.3-70b-versatile").strip() or "llama-3.3-70b-versatile"
+                url = "https://api.groq.com/openai/v1/chat/completions"
+                payload = {
+                    "model": model,
+                    "temperature": 0.0,
+                    "response_format": {"type": "json_object"},
+                    "messages": [{"role": "user", "content": prompt}],
+                }
+                headers = {"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"}
+                data = await _request_with_retry(url, headers=headers, payload=payload)
+                raw_text = ((data.get("choices") or [{}])[0].get("message", {}).get("content", "") or "")
+                parsed = _parse_ocr_json(raw_text)
+                parsed["provider"] = "groq_text"
+                return parsed
+            except (OCRRateLimitError, OCRUpstreamError):
+                continue
+
+    return None

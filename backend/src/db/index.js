@@ -5,6 +5,7 @@ import pg from "pg";
 import {
   SEED_INGREDIENTS,
   SEED_MENUS,
+  SEED_PROMOS,
   SEED_RECIPES,
   createSeedOrders
 } from "../data/seedData.js";
@@ -33,6 +34,18 @@ export async function initDb() {
   });
   const schema = fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8");
   await pool.query(schema);
+  await pool.query("ALTER TABLE menus ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE");
+  await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_phone TEXT");
+  await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfillment_type TEXT NOT NULL DEFAULT 'pickup_now'");
+  await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS scheduled_at TEXT");
+  await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_address TEXT");
+  await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS buyer_lat NUMERIC(10,7)");
+  await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS buyer_lng NUMERIC(10,7)");
+  await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS distance_km NUMERIC(8,2)");
+  await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_fee NUMERIC(12,2) NOT NULL DEFAULT 0");
+  await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'Belum Bayar'");
+  await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_proof_url TEXT");
+  await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS pickup_pin TEXT");
   await seedIfEmpty();
   useDb = true;
   return true;
@@ -93,5 +106,17 @@ async function seedIfEmpty() {
         [dbOrderId, item.menu_id, item.menu_name, item.quantity, item.subtotal]
       );
     }
+  }
+
+  const { rows: promoCount } = await pool.query("SELECT COUNT(*)::int AS c FROM promotions");
+  if (promoCount[0].c === 0) {
+    for (const p of SEED_PROMOS) {
+      await pool.query(
+        `INSERT INTO promotions (id,title,subtitle,badge_text,promo_type,discount_percent,menu_id,banner_color,image_url,cta_text,start_date,end_date,is_active)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (id) DO NOTHING`,
+        [p.id, p.title, p.subtitle, p.badge_text, p.promo_type, p.discount_percent, p.menu_id, p.banner_color, p.image_url, p.cta_text, p.start_date || null, p.end_date || null, p.is_active]
+      );
+    }
+    await pool.query("SELECT setval(pg_get_serial_sequence('promotions','id'), (SELECT COALESCE(MAX(id),1) FROM promotions))");
   }
 }

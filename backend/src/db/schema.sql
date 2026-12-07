@@ -7,7 +7,8 @@ CREATE TABLE IF NOT EXISTS menus (
   category TEXT,
   price NUMERIC(12,2) NOT NULL DEFAULT 0,
   description TEXT,
-  image_url TEXT
+  image_url TEXT,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE
 );
 
 CREATE TABLE IF NOT EXISTS ingredients (
@@ -30,8 +31,19 @@ CREATE TABLE IF NOT EXISTS orders (
   id SERIAL PRIMARY KEY,
   order_code TEXT NOT NULL UNIQUE,
   customer_name TEXT NOT NULL,
+  customer_phone TEXT,
   channel TEXT NOT NULL,
+  fulfillment_type TEXT NOT NULL DEFAULT 'pickup_now',
+  scheduled_at TEXT,
+  delivery_address TEXT,
+  buyer_lat NUMERIC(10,7),
+  buyer_lng NUMERIC(10,7),
+  distance_km NUMERIC(8,2),
+  delivery_fee NUMERIC(12,2) NOT NULL DEFAULT 0,
   payment_method TEXT,
+  payment_status TEXT NOT NULL DEFAULT 'Belum Bayar',
+  payment_proof_url TEXT,
+  pickup_pin TEXT,
   status TEXT NOT NULL,
   notes TEXT,
   total_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
@@ -58,4 +70,21 @@ CREATE TABLE IF NOT EXISTS stock_logs (
   notes TEXT,
   reason TEXT,
   at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS promotions (
+  id SERIAL PRIMARY KEY,
+  title TEXT NOT NULL,
+  subtitle TEXT,
+  badge_text TEXT,
+  promo_type TEXT NOT NULL DEFAULT 'banner',
+  discount_percent INTEGER NOT NULL DEFAULT 0,
+  menu_id INTEGER REFERENCES menus(id) ON DELETE SET NULL,
+  banner_color TEXT NOT NULL DEFAULT 'crimson',
+  image_url TEXT,
+  cta_text TEXT,
+  start_date TEXT,
+  end_date TEXT,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

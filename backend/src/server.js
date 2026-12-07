@@ -1,8 +1,6 @@
-import dotenv from "dotenv";
+import "dotenv/config";
 import { createApp } from "./app.js";
 import { initDb } from "./db/index.js";
-
-dotenv.config();
 
 const app = createApp();
 const PORT = process.env.PORT || 3000;
