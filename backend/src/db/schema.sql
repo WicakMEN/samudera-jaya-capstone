@@ -44,9 +44,52 @@ CREATE TABLE IF NOT EXISTS orders (
   payment_status TEXT NOT NULL DEFAULT 'Belum Bayar',
   payment_proof_url TEXT,
   pickup_pin TEXT,
+  user_id INTEGER,
+  customer_email TEXT,
   status TEXT NOT NULL,
   notes TEXT,
   total_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS users (
+  id SERIAL PRIMARY KEY,
+  username TEXT UNIQUE,
+  email TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  phone TEXT,
+  default_address TEXT,
+  password_hash TEXT,
+  google_id TEXT UNIQUE,
+  avatar_url TEXT,
+  role TEXT NOT NULL DEFAULT 'customer',
+  is_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS password_resets (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  otp_code TEXT NOT NULL,
+  token_hash TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS email_logs (
+  id SERIAL PRIMARY KEY,
+  preview_token TEXT NOT NULL UNIQUE,
+  recipient_email TEXT NOT NULL,
+  recipient_name TEXT,
+  category TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  html_body TEXT NOT NULL,
+  text_body TEXT NOT NULL,
+  delivery_status TEXT NOT NULL DEFAULT 'preview_only',
+  provider TEXT,
+  error_message TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

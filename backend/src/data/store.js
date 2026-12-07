@@ -1,7 +1,9 @@
+import crypto from "node:crypto";
 import { isDbEnabled, getPool } from "../db/index.js";
 import * as mock from "./mockStore.js";
 import { computeAnalyticsSummary, filterOrdersByDateRange } from "../utils/ropAnalytics.js";
 import { convertQuantity, normalizeUnitName } from "../utils/unitConversion.js";
+import { sha256Hex } from "../utils/auth.js";
 
 function round2(value) {
   return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
@@ -101,6 +103,8 @@ function normalizeOrderRow(o, itemsOverride = null) {
     payment_status: o.payment_status || (o.channel === "offline_kasir" ? "Lunas" : "Belum Bayar"),
     payment_proof_url: o.payment_proof_url || "",
     pickup_pin: o.pickup_pin || "",
+    user_id: o.user_id !== null && o.user_id !== undefined ? Number(o.user_id) : null,
+    customer_email: o.customer_email || "",
     status: o.status,
     notes: o.notes || "",
     total_amount: Number(o.total_amount || 0),
@@ -546,6 +550,8 @@ export async function countActiveUnverifiedOrdersByPhone(normalizedPhone) {
 export async function createOrder({
   customer_name,
   customer_phone = "",
+  customer_email = "",
+  user_id = null,
   notes = "",
   itemsResolved,
   fulfillment_type = "pickup_now",
@@ -563,6 +569,7 @@ export async function createOrder({
   const itemsSubtotal = itemsResolved.reduce((a, i) => a + i.subtotal, 0);
   const fee = Math.max(0, Number(delivery_fee || 0));
   const totalAmount = itemsSubtotal + fee;
+  const cleanEmail = String(customer_email || "").trim().toLowerCase();
 
   if (!useDb()) {
     const nextId = mock.orders.length > 0 ? Math.max(...mock.orders.map((o) => o.order_id)) + 1 : 101;
@@ -573,6 +580,8 @@ export async function createOrder({
       order_code: orderCode,
       customer_name,
       customer_phone,
+      customer_email: cleanEmail,
+      user_id: user_id ? Number(user_id) : null,
       channel: "online_katalog",
       fulfillment_type,
       scheduled_at,
@@ -598,15 +607,17 @@ export async function createOrder({
   const { nextId, code } = await nextOrderIdCode("ORD");
   const res = await pool.query(
     `INSERT INTO orders (
-      id,order_code,customer_name,customer_phone,channel,fulfillment_type,scheduled_at,
+      id,order_code,customer_name,customer_phone,customer_email,user_id,channel,fulfillment_type,scheduled_at,
       delivery_address,buyer_lat,buyer_lng,distance_km,delivery_fee,payment_method,
       payment_status,payment_proof_url,pickup_pin,status,notes,total_amount,created_at
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,NOW()) RETURNING *`,
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,NOW()) RETURNING *`,
     [
       nextId,
       code,
       customer_name,
       customer_phone || null,
+      cleanEmail || null,
+      user_id ? Number(user_id) : null,
       "online_katalog",
       fulfillment_type,
       scheduled_at || null,
@@ -1258,4 +1269,302 @@ export async function getAnalyticsSummary(options = 7) {
 export async function getSalesExportRows({ startDate, endDate } = {}) {
   const orders = await getOrders("Selesai");
   return filterOrdersByDateRange(orders, { startDate, endDate });
+}
+
+// ---------- Users, Auth, Password Resets, & Email Outbox ----------
+
+export function toPublicUser(u) {
+  if (!u) return null;
+  return {
+    id: Number(u.id),
+    username: u.username || "",
+    email: u.email,
+    name: u.name || u.username || "Pengguna",
+    phone: u.phone || "",
+    default_address: u.default_address || "",
+    avatar_url: u.avatar_url || "",
+    role: u.role || "customer",
+    is_verified: Boolean(u.is_verified),
+    has_password: Boolean(u.password_hash),
+    has_google: Boolean(u.google_id),
+    created_at: u.created_at
+  };
+}
+
+export async function findUserByIdentifier(identifier) {
+  const clean = String(identifier || "").trim().toLowerCase();
+  if (!clean) return null;
+  if (!useDb()) {
+    const u = (mock.users || []).find(
+      (x) =>
+        (x.username && x.username.toLowerCase() === clean) ||
+        (x.email && x.email.toLowerCase() === clean)
+    );
+    return u ? { ...u } : null;
+  }
+  const { rows } = await db().query(
+    "SELECT * FROM users WHERE LOWER(username)=$1 OR LOWER(email)=$1 LIMIT 1",
+    [clean]
+  );
+  return rows[0] ? { ...rows[0] } : null;
+}
+
+export async function findUserById(id) {
+  const uid = Number(id);
+  if (!Number.isInteger(uid) || uid <= 0) return null;
+  if (!useDb()) {
+    const u = (mock.users || []).find((x) => Number(x.id) === uid);
+    return u ? { ...u } : null;
+  }
+  const { rows } = await db().query("SELECT * FROM users WHERE id=$1", [uid]);
+  return rows[0] ? { ...rows[0] } : null;
+}
+
+export async function findUserByGoogleOrEmail(googleId, email) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  if (!useDb()) {
+    const u = (mock.users || []).find(
+      (x) => (googleId && x.google_id === googleId) || (cleanEmail && x.email?.toLowerCase() === cleanEmail)
+    );
+    return u ? { ...u } : null;
+  }
+  const { rows } = await db().query(
+    "SELECT * FROM users WHERE ($1::text IS NOT NULL AND google_id=$1) OR LOWER(email)=$2 LIMIT 1",
+    [googleId || null, cleanEmail]
+  );
+  return rows[0] ? { ...rows[0] } : null;
+}
+
+export async function createUser({
+  username = "",
+  email,
+  name,
+  phone = "",
+  default_address = "",
+  password_hash = null,
+  google_id = null,
+  avatar_url = "",
+  role = "customer",
+  is_verified = false
+}) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const cleanUsername = String(username || "").trim() || null;
+  const cleanName = String(name || "").trim() || cleanEmail.split("@")[0];
+  const cleanRole = ["owner", "admin", "staff", "customer"].includes(role) ? role : "customer";
+
+  if (!useDb()) {
+    const nextId = (mock.users || []).reduce((m, u) => Math.max(m, Number(u.id) || 0), 0) + 1;
+    const item = {
+      id: nextId,
+      username: cleanUsername,
+      email: cleanEmail,
+      name: cleanName,
+      phone: String(phone || "").trim(),
+      default_address: String(default_address || "").trim(),
+      password_hash,
+      google_id,
+      avatar_url: String(avatar_url || "").trim(),
+      role: cleanRole,
+      is_verified: Boolean(is_verified),
+      created_at: new Date().toISOString()
+    };
+    mock.users.push(item);
+    return { ...item };
+  }
+
+  const { rows } = await db().query(
+    `INSERT INTO users (username,email,name,phone,default_address,password_hash,google_id,avatar_url,role,is_verified)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+    [
+      cleanUsername,
+      cleanEmail,
+      cleanName,
+      String(phone || "").trim() || null,
+      String(default_address || "").trim() || null,
+      password_hash,
+      google_id,
+      String(avatar_url || "").trim() || null,
+      cleanRole,
+      Boolean(is_verified)
+    ]
+  );
+  return { ...rows[0] };
+}
+
+export async function updateUserProfile(userId, patch = {}) {
+  const uid = Number(userId);
+  if (!useDb()) {
+    const u = (mock.users || []).find((x) => Number(x.id) === uid);
+    if (!u) return null;
+    if (patch.name !== undefined) u.name = String(patch.name).trim() || u.name;
+    if (patch.phone !== undefined) u.phone = String(patch.phone ?? "").trim();
+    if (patch.default_address !== undefined) u.default_address = String(patch.default_address ?? "").trim();
+    if (patch.google_id !== undefined) u.google_id = patch.google_id;
+    if (patch.avatar_url !== undefined) u.avatar_url = String(patch.avatar_url ?? "").trim();
+    if (patch.is_verified !== undefined) u.is_verified = Boolean(patch.is_verified);
+    if (patch.email !== undefined) u.email = String(patch.email).trim().toLowerCase();
+    return { ...u };
+  }
+  const cur = await findUserById(uid);
+  if (!cur) return null;
+  const next = {
+    name: patch.name !== undefined ? String(patch.name).trim() || cur.name : cur.name,
+    phone: patch.phone !== undefined ? String(patch.phone ?? "").trim() : cur.phone,
+    default_address: patch.default_address !== undefined ? String(patch.default_address ?? "").trim() : cur.default_address,
+    google_id: patch.google_id !== undefined ? patch.google_id : cur.google_id,
+    avatar_url: patch.avatar_url !== undefined ? String(patch.avatar_url ?? "").trim() : cur.avatar_url,
+    is_verified: patch.is_verified !== undefined ? Boolean(patch.is_verified) : cur.is_verified,
+    email: patch.email !== undefined ? String(patch.email).trim().toLowerCase() : cur.email
+  };
+  const { rows } = await db().query(
+    `UPDATE users SET name=$1,phone=$2,default_address=$3,google_id=$4,avatar_url=$5,is_verified=$6,email=$7 WHERE id=$8 RETURNING *`,
+    [next.name, next.phone || null, next.default_address || null, next.google_id || null, next.avatar_url || null, next.is_verified, next.email, uid]
+  );
+  return rows[0] ? { ...rows[0] } : null;
+}
+
+export async function updateUserPassword(userId, passwordHash) {
+  const uid = Number(userId);
+  if (!useDb()) {
+    const u = (mock.users || []).find((x) => Number(x.id) === uid);
+    if (!u) return false;
+    u.password_hash = passwordHash;
+    return true;
+  }
+  const res = await db().query("UPDATE users SET password_hash=$1 WHERE id=$2", [passwordHash, uid]);
+  return res.rowCount > 0;
+}
+
+export async function createPasswordResetToken({ userId, email, ttlMinutes = 15 }) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const otpCode = String(crypto.randomInt(100000, 999999));
+  const resetToken = crypto.randomBytes(24).toString("hex");
+  const tokenHash = sha256Hex(resetToken);
+  const expiresAt = new Date(Date.now() + ttlMinutes * 60 * 1000).toISOString();
+
+  if (!useDb()) {
+    const nextId = (mock.passwordResets || []).reduce((m, r) => Math.max(m, r.id || 0), 0) + 1;
+    mock.passwordResets.unshift({
+      id: nextId,
+      user_id: Number(userId),
+      email: cleanEmail,
+      otp_code: otpCode,
+      token_hash: tokenHash,
+      expires_at: expiresAt,
+      used_at: null,
+      created_at: new Date().toISOString()
+    });
+    return { otpCode, resetToken, expiresAt };
+  }
+
+  await db().query(
+    `INSERT INTO password_resets (user_id,email,otp_code,token_hash,expires_at) VALUES ($1,$2,$3,$4,$5)`,
+    [Number(userId), cleanEmail, otpCode, tokenHash, expiresAt]
+  );
+  return { otpCode, resetToken, expiresAt };
+}
+
+export async function consumePasswordResetToken({ email, otpOrToken }) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const cleanSecret = String(otpOrToken || "").trim();
+  if (!cleanSecret) return { ok: false, message: "Kode OTP atau token reset wajib diisi." };
+  const secretHash = sha256Hex(cleanSecret);
+  const nowMs = Date.now();
+
+  if (!useDb()) {
+    const hit = (mock.passwordResets || []).find((r) => {
+      if (cleanEmail && r.email.toLowerCase() !== cleanEmail) return false;
+      return r.otp_code === cleanSecret || r.token_hash === secretHash;
+    });
+    if (!hit) return { ok: false, message: "Kode OTP atau tautan reset tidak valid." };
+    if (hit.used_at) return { ok: false, message: "Kode reset ini sudah pernah digunakan." };
+    if (new Date(hit.expires_at).getTime() <= nowMs) {
+      return { ok: false, message: "Kode reset sudah kedaluwarsa (lebih dari 15 menit). Minta ulang kode baru." };
+    }
+    hit.used_at = new Date().toISOString();
+    return { ok: true, user_id: hit.user_id, email: hit.email };
+  }
+
+  const pool = db();
+  const { rows } = await pool.query(
+    `SELECT * FROM password_resets
+     WHERE ($1::text = '' OR LOWER(email) = LOWER($1))
+       AND (otp_code = $2 OR token_hash = $3)
+     ORDER BY id DESC LIMIT 1`,
+    [cleanEmail, cleanSecret, secretHash]
+  );
+  if (!rows.length) return { ok: false, message: "Kode OTP atau tautan reset tidak valid." };
+  const row = rows[0];
+  if (row.used_at) return { ok: false, message: "Kode reset ini sudah pernah digunakan." };
+  if (new Date(row.expires_at).getTime() <= nowMs) {
+    return { ok: false, message: "Kode reset sudah kedaluwarsa (lebih dari 15 menit). Minta ulang kode baru." };
+  }
+  await pool.query("UPDATE password_resets SET used_at=NOW() WHERE id=$1", [row.id]);
+  return { ok: true, user_id: row.user_id, email: row.email };
+}
+
+export async function getOrdersByUser(userId, email = "") {
+  const uid = Number(userId || 0);
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  if (!useDb()) {
+    return mock.orders
+      .filter(
+        (o) =>
+          (uid > 0 && Number(o.user_id) === uid) ||
+          (cleanEmail && String(o.customer_email || "").toLowerCase() === cleanEmail)
+      )
+      .map((o) => normalizeOrderRow({ ...o }));
+  }
+  const all = await dbGetOrders();
+  return all.filter(
+    (o) =>
+      (uid > 0 && Number(o.user_id) === uid) ||
+      (cleanEmail && String(o.customer_email || "").toLowerCase() === cleanEmail)
+  );
+}
+
+export async function saveEmailLog(entry) {
+  if (!useDb()) {
+    const nextId = (mock.emailLogs || []).reduce((m, e) => Math.max(m, e.id || 0), 0) + 1;
+    const saved = { id: nextId, ...entry, created_at: new Date().toISOString() };
+    mock.emailLogs.unshift(saved);
+    if (mock.emailLogs.length > 200) mock.emailLogs.length = 200;
+    return saved;
+  }
+  const { rows } = await db().query(
+    `INSERT INTO email_logs (preview_token,recipient_email,recipient_name,category,subject,html_body,text_body,delivery_status,provider,error_message)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+    [
+      entry.preview_token,
+      entry.recipient_email,
+      entry.recipient_name || null,
+      entry.category,
+      entry.subject,
+      entry.html_body,
+      entry.text_body,
+      entry.delivery_status,
+      entry.provider || null,
+      entry.error_message || null
+    ]
+  );
+  return rows[0];
+}
+
+export async function getEmailLogByPreviewToken(previewToken) {
+  const clean = String(previewToken || "").trim();
+  if (!clean) return null;
+  if (!useDb()) {
+    return (mock.emailLogs || []).find((e) => e.preview_token === clean) || null;
+  }
+  const { rows } = await db().query("SELECT * FROM email_logs WHERE preview_token=$1 LIMIT 1", [clean]);
+  return rows[0] || null;
+}
+
+export async function getRecentEmailLogs(limit = 50) {
+  const safeLimit = Math.min(200, Math.max(1, Number(limit) || 50));
+  if (!useDb()) {
+    return (mock.emailLogs || []).slice(0, safeLimit);
+  }
+  const { rows } = await db().query("SELECT * FROM email_logs ORDER BY id DESC LIMIT $1", [safeLimit]);
+  return rows;
 }

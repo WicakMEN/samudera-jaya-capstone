@@ -768,4 +768,166 @@ describe("Integration Tests — Backend REST API (/api/v1/*)", () => {
       if (fs.existsSync(uploadedPath)) fs.unlinkSync(uploadedPath);
     }
   });
+
+  test("Optional customer auth, register, forgot/reset password, Google OAuth, role guard, and HTML email previews", async () => {
+    const serverOrigin = baseUrl.replace(/\/api\/v1$/, "");
+
+    // 1. Auth config
+    const cfgRes = await fetch(`${baseUrl}/auth/config`);
+    assert.equal(cfgRes.status, 200);
+    assert.equal((await cfgRes.json()).data.auth_optional_for_buyers, true);
+
+    // 2. Register optional buyer account + receive Welcome Email HTML preview
+    const regRes = await fetch(`${baseUrl}/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Budi Pembeli",
+        email: "budi@example.com",
+        phone: "081234567890",
+        password: "rahasia123"
+      })
+    });
+    assert.equal(regRes.status, 201);
+    const regJson = (await regRes.json()).data;
+    assert.equal(regJson.user.role, "customer");
+    assert.match(regJson.email_preview_url, /^\/api\/v1\/emails\/preview\//);
+
+    const welcomeHtml = await (await fetch(`${serverOrigin}${regJson.email_preview_url}`)).text();
+    assert.match(welcomeHtml, /Selamat Datang|Akun Anda Berhasil Terhubung/);
+
+    // Duplicate email rejected
+    const dupReg = await fetch(`${baseUrl}/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Budi 2", email: "budi@example.com", password: "rahasia123" })
+    });
+    assert.equal(dupReg.status, 409);
+
+    // 3. Customer token is blocked from admin routes (403) while permitted on /auth/me & /my/orders
+    const custHeaders = { Authorization: `Bearer ${regJson.token}` };
+    const custAdminAttempt = await fetch(`${baseUrl}/ingredients`, { headers: custHeaders });
+    assert.equal(custAdminAttempt.status, 403);
+
+    const meRes = await fetch(`${baseUrl}/auth/me`, { headers: custHeaders });
+    assert.equal(meRes.status, 200);
+    assert.equal((await meRes.json()).data.email, "budi@example.com");
+
+    // 4. Order placed while logged in attaches user_id, sends Order Receipt Email, and appears in /my/orders
+    const ordRes = await fetch(`${baseUrl}/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...custHeaders },
+      body: JSON.stringify({
+        customer_name: "Budi Pembeli",
+        items: [{ menu_id: 1, quantity: 1 }]
+      })
+    });
+    assert.equal(ordRes.status, 201);
+    const ordData = (await ordRes.json()).data;
+    assert.equal(ordData.customer_email, "budi@example.com");
+    assert.match(ordData.email_preview_url, /^\/api\/v1\/emails\/preview\//);
+
+    const myOrds = await (await fetch(`${baseUrl}/my/orders`, { headers: custHeaders })).json();
+    assert.equal(myOrds.data.length, 1);
+    assert.equal(myOrds.data[0].order_code, ordData.order_code);
+
+    // 5. Forgot password -> HTML email preview with 6-digit OTP -> reset password -> verify new login
+    const forgotRes = await fetch(`${baseUrl}/auth/forgot-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "budi@example.com" })
+    });
+    assert.equal(forgotRes.status, 200);
+    const forgotData = (await forgotRes.json()).data;
+    assert.match(forgotData.preview_url, /^\/api\/v1\/emails\/preview\//);
+
+    const resetHtml = await (await fetch(`${serverOrigin}${forgotData.preview_url}`)).text();
+    const otpMatch = resetHtml.match(/Kode Reset Password<\/div>[\s\S]*?>\s*(\d{6})\s*<\/div>/);
+    assert.ok(otpMatch, "Expected 6-digit OTP inside reset HTML email");
+    const otpCode = otpMatch[1];
+
+    const resetRes = await fetch(`${baseUrl}/auth/reset-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "budi@example.com",
+        otp: otpCode,
+        new_password: "baruPassword2026"
+      })
+    });
+    assert.equal(resetRes.status, 200);
+
+    // Reuse OTP rejected
+    const reuseOtp = await fetch(`${baseUrl}/auth/reset-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "budi@example.com", otp: otpCode, new_password: "otherPassword1" })
+    });
+    assert.equal(reuseOtp.status, 400);
+
+    // Old password rejected, new password succeeds
+    const oldLogin = await fetch(`${baseUrl}/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identifier: "budi@example.com", password: "rahasia123" })
+    });
+    assert.equal(oldLogin.status, 401);
+
+    const newLogin = await fetch(`${baseUrl}/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identifier: "budi@example.com", password: "baruPassword2026" })
+    });
+    assert.equal(newLogin.status, 200);
+
+    // 6. Google OAuth login (mocking Google tokeninfo endpoint)
+    const prevGoogleId = process.env.GOOGLE_CLIENT_ID;
+    const origFetch = globalThis.fetch;
+    process.env.GOOGLE_CLIENT_ID = "test-google-client-id.apps.googleusercontent.com";
+    globalThis.fetch = async (url, opts) => {
+      if (String(url).startsWith("https://oauth2.googleapis.com/tokeninfo")) {
+        return new Response(
+          JSON.stringify({
+            aud: "test-google-client-id.apps.googleusercontent.com",
+            sub: "google-sub-999",
+            email: "sari.google@example.com",
+            email_verified: "true",
+            name: "Sari Google",
+            picture: "https://example.com/avatar.png"
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return origFetch(url, opts);
+    };
+    try {
+      const gRes = await origFetch(`${baseUrl}/auth/google`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ credential: "mock-google-id-token" })
+      });
+      assert.equal(gRes.status, 200);
+      const gData = (await gRes.json()).data;
+      assert.equal(gData.user.email, "sari.google@example.com");
+      assert.equal(gData.user.has_google, true);
+      assert.equal(gData.is_new_user, true);
+    } finally {
+      globalThis.fetch = origFetch;
+      if (prevGoogleId === undefined) delete process.env.GOOGLE_CLIENT_ID;
+      else process.env.GOOGLE_CLIENT_ID = prevGoogleId;
+    }
+
+    // 7. Admin emails outbox & test email endpoint
+    const testMailRes = await fetch(`${baseUrl}/admin/emails/test`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ to_email: "admin@samuderajaya.id" })
+    });
+    assert.equal(testMailRes.status, 200);
+
+    const mailList = await fetch(`${baseUrl}/admin/emails?limit=20`, { headers: authHeaders() });
+    assert.equal(mailList.status, 200);
+    const mailRows = (await mailList.json()).data;
+    assert.ok(mailRows.length >= 4, "Expected welcome, order receipt, password reset, Google welcome, and test emails logged");
+  });
 });

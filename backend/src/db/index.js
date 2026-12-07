@@ -9,6 +9,7 @@ import {
   SEED_RECIPES,
   createSeedOrders
 } from "../data/seedData.js";
+import { hashPassword } from "../utils/auth.js";
 
 const { Pool } = pg;
 
@@ -46,9 +47,32 @@ export async function initDb() {
   await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'Belum Bayar'");
   await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_proof_url TEXT");
   await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS pickup_pin TEXT");
+  await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS user_id INTEGER");
+  await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_email TEXT");
   await seedIfEmpty();
+  await seedOwnerUserIfEmpty();
   useDb = true;
   return true;
+}
+
+async function seedOwnerUserIfEmpty() {
+  const { rows } = await pool.query("SELECT COUNT(*)::int AS c FROM users");
+  if (rows[0].c > 0) return;
+  const ownerUsername = process.env.ADMIN_USERNAME || "admin";
+  const ownerPassword = process.env.ADMIN_PASSWORD || "samudera2026";
+  const ownerEmail = (process.env.ADMIN_EMAIL || "admin@samuderajaya.id").trim().toLowerCase();
+  await pool.query(
+    `INSERT INTO users (username,email,name,phone,default_address,password_hash,role,is_verified)
+     VALUES ($1,$2,$3,$4,$5,$6,'owner',TRUE) ON CONFLICT DO NOTHING`,
+    [
+      ownerUsername,
+      ownerEmail,
+      "Pemilik Samudera Jaya",
+      process.env.OWNER_WHATSAPP_NUMBER || "6281234567890",
+      "Cinunuk, Kec. Cileunyi, Kab. Bandung",
+      hashPassword(ownerPassword)
+    ]
+  );
 }
 
 export function getPool() {

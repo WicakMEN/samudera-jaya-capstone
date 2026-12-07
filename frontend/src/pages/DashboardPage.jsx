@@ -15,6 +15,7 @@ import CashierTab from "../components/dashboard/CashierTab";
 import MenuTab from "../components/dashboard/MenuTab";
 import InventoryTab from "../components/dashboard/InventoryTab";
 import AiRestockTab from "../components/dashboard/AiRestockTab";
+import IntegrationsTab from "../components/dashboard/IntegrationsTab";
 
 const AnalyticsTab = lazy(() => import("../components/dashboard/AnalyticsTab"));
 
@@ -218,6 +219,7 @@ export default function DashboardPage() {
           />
         </Suspense>
       )}
+      {activeTab === "integrasi" && <IntegrationsTab notify={notify} />}
     </DashboardShell>
   );
 }

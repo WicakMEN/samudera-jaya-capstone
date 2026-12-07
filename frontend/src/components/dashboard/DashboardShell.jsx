@@ -6,6 +6,7 @@ import {
   Bot,
   BarChart3,
   UtensilsCrossed,
+  Mail,
   AlertTriangle,
   CheckCircle2,
   AlertCircle,
@@ -32,7 +33,8 @@ export const NAV_GROUPS = [
     label: "AI & Laporan",
     items: [
       { id: "ai-restock", label: "Asisten AI Cerdas", short: "AI", icon: Bot },
-      { id: "analitik", label: "Analitik & Laporan", short: "Analitik", icon: BarChart3 }
+      { id: "analitik", label: "Analitik & Laporan", short: "Analitik", icon: BarChart3 },
+      { id: "integrasi", label: "Email & Integrasi", short: "Email", icon: Mail }
     ]
   }
 ];

@@ -14,9 +14,23 @@ export const aiClient = axios.create({
 });
 
 const TOKEN_KEY = "sj_admin_token";
+const USER_TOKEN_KEY = "sj_user_token";
+const USER_DATA_KEY = "sj_user_account_v1";
+const ADMIN_ROLES = new Set(["owner", "admin", "staff"]);
+
+function saveAuthSession({ token, user }) {
+  if (!token || !user) return;
+  localStorage.setItem(USER_TOKEN_KEY, token);
+  localStorage.setItem(USER_DATA_KEY, JSON.stringify(user));
+  if (ADMIN_ROLES.has(String(user.role || "").toLowerCase())) {
+    localStorage.setItem(TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(TOKEN_KEY);
+  }
+}
 
 function attachAuthToken(config) {
-  const token = localStorage.getItem(TOKEN_KEY);
+  const token = localStorage.getItem(TOKEN_KEY) || localStorage.getItem(USER_TOKEN_KEY);
   if (token) {
     config.headers = config.headers || {};
     config.headers.Authorization = `Bearer ${token}`;
@@ -27,9 +41,10 @@ function attachAuthToken(config) {
 function handleAuthError(error) {
   const status = error.response?.status;
   const url = String(error.config?.url || "");
-  if (status === 401 && !url.includes("/auth/login")) {
+  const onDashboard = typeof window !== "undefined" && window.location.pathname.startsWith("/dashboard");
+  if (status === 401 && !url.includes("/auth/") && onDashboard) {
     localStorage.removeItem(TOKEN_KEY);
-    if (typeof window !== "undefined" && window.location.pathname !== "/login") {
+    if (window.location.pathname !== "/login") {
       window.location.assign("/login");
     }
   }
@@ -44,18 +59,82 @@ if (AI_BASE_URL.startsWith(API_BASE_URL)) {
   aiClient.interceptors.response.use((res) => res, handleAuthError);
 }
 
-export const loginAdmin = async (credentials) => {
-  const res = await apiClient.post("/auth/login", credentials);
-  const { token, user } = res.data.data;
-  localStorage.setItem(TOKEN_KEY, token);
-  return { token, user };
+export const getStoredAccountUser = () => {
+  try {
+    const raw = localStorage.getItem(USER_DATA_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
 };
 
-export const logoutAdmin = () => {
-  localStorage.removeItem(TOKEN_KEY);
+export const fetchAuthConfig = async () => {
+  const res = await apiClient.get("/auth/config");
+  return res.data.data;
 };
+
+export const registerAccount = async (payload) => {
+  const res = await apiClient.post("/auth/register", payload);
+  saveAuthSession(res.data.data);
+  return res.data.data;
+};
+
+export const loginAccount = async (credentials) => {
+  const res = await apiClient.post("/auth/login", credentials);
+  saveAuthSession(res.data.data);
+  return res.data.data;
+};
+
+export const loginAdmin = loginAccount;
+
+export const loginWithGoogle = async (payload) => {
+  const res = await apiClient.post("/auth/google", payload);
+  saveAuthSession(res.data.data);
+  return res.data.data;
+};
+
+export const forgotPasswordAccount = async (email) => {
+  const res = await apiClient.post("/auth/forgot-password", { email });
+  return res.data;
+};
+
+export const resetPasswordAccount = async (payload) => {
+  const res = await apiClient.post("/auth/reset-password", payload);
+  return res.data;
+};
+
+export const fetchMyProfile = async () => {
+  const res = await apiClient.get("/auth/me");
+  if (res.data?.data) {
+    localStorage.setItem(USER_DATA_KEY, JSON.stringify(res.data.data));
+  }
+  return res.data.data;
+};
+
+export const updateMyProfile = async (payload) => {
+  const res = await apiClient.patch("/auth/me", payload);
+  if (res.data?.data) {
+    localStorage.setItem(USER_DATA_KEY, JSON.stringify(res.data.data));
+  }
+  return res.data.data;
+};
+
+export const fetchMyOrders = async () => {
+  const res = await apiClient.get("/my/orders");
+  return res.data.data;
+};
+
+export const logoutAccount = () => {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(USER_TOKEN_KEY);
+  localStorage.removeItem(USER_DATA_KEY);
+};
+
+export const logoutAdmin = logoutAccount;
 
 export const isAdminAuthenticated = () => Boolean(localStorage.getItem(TOKEN_KEY));
+export const isUserAuthenticated = () => Boolean(localStorage.getItem(USER_TOKEN_KEY) || localStorage.getItem(TOKEN_KEY));
 
 export const fetchMenus = async () => {
   const res = await apiClient.get("/menus");
@@ -365,5 +444,25 @@ export const updateAiSettings = async (payload) => {
 
 export const testAiConnection = async () => {
   const res = await aiClient.post("/settings/test");
+  return res.data.data;
+};
+
+export const fetchAdminEmails = async (limit = 50) => {
+  const res = await apiClient.get("/admin/emails", { params: { limit } });
+  return res.data.data || [];
+};
+
+export const sendAdminTestEmail = async (to_email) => {
+  const res = await apiClient.post("/admin/emails/test", { to_email });
+  return res.data;
+};
+
+export const fetchAdminIntegrations = async () => {
+  const res = await apiClient.get("/admin/integrations");
+  return res.data.data;
+};
+
+export const updateAdminIntegrations = async (payload) => {
+  const res = await apiClient.patch("/admin/integrations", payload);
   return res.data.data;
 };

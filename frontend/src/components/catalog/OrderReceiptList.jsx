@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   KeyRound,
   Loader2,
+  Mail,
   MapPin,
   MessageCircle,
   Printer,
@@ -14,7 +15,7 @@ import {
   ShoppingBag,
   Trash2
 } from "lucide-react";
-import { formatDateTime, formatRupiah } from "../../utils/format";
+import { formatDateTime, formatRupiah, resolveMediaUrl } from "../../utils/format";
 
 function escapeHtml(str) {
   return String(str || "")
@@ -361,6 +362,18 @@ export default function OrderReceiptList({
                     <p className="text-[11px] text-[#737373] bg-[#FAFAFA] rounded-lg px-2.5 py-1.5">
                       Catatan: {ord.notes}
                     </p>
+                  )}
+
+                  {ord.email_preview_url && (
+                    <a
+                      href={resolveMediaUrl(ord.email_preview_url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full min-h-[34px] rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] text-[11px] font-semibold text-[#166534] hover:bg-[#DCFCE7] flex items-center justify-center gap-1.5"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      Lihat Desain Email Nota ({ord.customer_email || "Terkirim"})
+                    </a>
                   )}
 
                   {/* Tombol Aksi Nota */}

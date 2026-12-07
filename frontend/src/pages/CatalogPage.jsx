@@ -6,7 +6,12 @@ import {
   fetchStoreLocation,
   createOrder,
   lookupOrderReceipt,
-  cancelOrderByBuyer
+  cancelOrderByBuyer,
+  getStoredAccountUser,
+  isUserAuthenticated,
+  fetchMyProfile,
+  fetchMyOrders,
+  logoutAccount
 } from "../services/api";
 import { formatRupiah, getStoreStatus, resolveMediaUrl } from "../utils/format";
 import CatalogHeader from "../components/catalog/CatalogHeader";
@@ -17,6 +22,7 @@ import CatalogFilterSidebar, {
 } from "../components/catalog/CatalogFilterSidebar";
 import MenuCard from "../components/catalog/MenuCard";
 import CartDrawer from "../components/catalog/CartDrawer";
+import AccountAuthModal from "../components/auth/AccountAuthModal";
 import StoreLocationMap, {
   DEFAULT_STORE_LOCATION,
   estimateDeliveryFromCoords
@@ -85,6 +91,9 @@ export default function CatalogPage() {
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState(EMPTY_FILTERS);
 
+  const [authUser, setAuthUser] = useState(() => getStoredAccountUser());
+  const [accountOpen, setAccountOpen] = useState(false);
+
   const initialProfile = useMemo(() => readJsonStorage(LS_BUYER_KEY, {}), []);
   const [cart, setCart] = useState(() => {
     const stored = readJsonStorage(LS_CART_KEY, {});
@@ -92,8 +101,9 @@ export default function CatalogPage() {
   });
   const [cartOpen, setCartOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState("cart");
-  const [customerName, setCustomerName] = useState(() => String(initialProfile.customerName || ""));
-  const [customerPhone, setCustomerPhone] = useState(() => String(initialProfile.customerPhone || ""));
+  const [customerName, setCustomerName] = useState(() => String(initialProfile.customerName || authUser?.name || ""));
+  const [customerPhone, setCustomerPhone] = useState(() => String(initialProfile.customerPhone || authUser?.phone || ""));
+  const [customerEmail, setCustomerEmail] = useState(() => String(initialProfile.customerEmail || authUser?.email || ""));
   const [notes, setNotes] = useState("");
 
   const [fulfillmentType, setFulfillmentType] = useState(() =>
@@ -130,12 +140,44 @@ export default function CatalogPage() {
     try {
       localStorage.setItem(
         LS_BUYER_KEY,
-        JSON.stringify({ customerName, customerPhone, deliveryAddress, buyerLocation })
+        JSON.stringify({ customerName, customerPhone, customerEmail, deliveryAddress, buyerLocation })
       );
     } catch {
       // ignore
     }
-  }, [customerName, customerPhone, deliveryAddress, buyerLocation]);
+  }, [customerName, customerPhone, customerEmail, deliveryAddress, buyerLocation]);
+
+  const syncAccountData = useCallback(async () => {
+    if (!isUserAuthenticated()) return;
+    try {
+      const [prof, myOrds] = await Promise.allSettled([fetchMyProfile(), fetchMyOrders()]);
+      if (prof.status === "fulfilled" && prof.value) {
+        const u = prof.value;
+        setAuthUser(u);
+        setCustomerName((prev) => prev || u.name || "");
+        setCustomerPhone((prev) => prev || u.phone || "");
+        setCustomerEmail((prev) => prev || u.email || "");
+        setDeliveryAddress((prev) => prev || u.default_address || "");
+      }
+      if (myOrds.status === "fulfilled" && Array.isArray(myOrds.value)) {
+        setOrderHistory((prev) => {
+          const merged = new Map();
+          for (const r of [...myOrds.value, ...prev]) {
+            if (r?.order_code && !merged.has(r.order_code)) {
+              merged.set(r.order_code, r);
+            }
+          }
+          return Array.from(merged.values()).slice(0, 12);
+        });
+      }
+    } catch {
+      // optional account sync never blocks guest ordering
+    }
+  }, []);
+
+  useEffect(() => {
+    syncAccountData();
+  }, [syncAccountData]);
 
   useEffect(() => {
     try {
@@ -330,6 +372,7 @@ export default function CatalogPage() {
       const result = await createOrder({
         customer_name: customerName.trim(),
         customer_phone: customerPhone.trim(),
+        customer_email: customerEmail.trim(),
         notes: notes.trim(),
         fulfillment_type: fulfillmentType,
         scheduled_date: fulfillmentType === "scheduled_pickup" || (fulfillmentType === "delivery" && deliveryScheduled) ? scheduledDate : "",
@@ -480,6 +523,8 @@ export default function CatalogPage() {
         storeStatus={storeStatus}
         cartCount={cartCount}
         receiptCount={orderHistory.length}
+        authUser={authUser}
+        onOpenAccount={() => setAccountOpen(true)}
         onOpenCart={() => {
           setDrawerTab(cartCount > 0 || orderHistory.length === 0 ? "cart" : "receipts");
           setCartOpen(true);
@@ -799,6 +844,11 @@ export default function CatalogPage() {
           setCustomerPhone(val);
           if (errors.customerPhone) setErrors((prev) => ({ ...prev, customerPhone: "" }));
         }}
+        customerEmail={customerEmail}
+        onCustomerEmail={(val) => {
+          setCustomerEmail(val);
+          if (errors.customerEmail) setErrors((prev) => ({ ...prev, customerEmail: "" }));
+        }}
         notes={notes}
         onNotes={(val) => {
           setNotes(val);
@@ -815,6 +865,33 @@ export default function CatalogPage() {
         onCancelReceipt={handleCancelReceipt}
         onRefreshReceipt={handleRefreshReceipt}
         onLookupManualReceipt={handleLookupManualReceipt}
+      />
+
+      <AccountAuthModal
+        open={accountOpen}
+        onClose={() => setAccountOpen(false)}
+        user={authUser}
+        onAuthSuccess={(data) => {
+          const u = data?.user || null;
+          setAuthUser(u);
+          if (u) {
+            setCustomerName((prev) => prev || u.name || "");
+            setCustomerPhone((prev) => prev || u.phone || "");
+            setCustomerEmail((prev) => prev || u.email || "");
+            setDeliveryAddress((prev) => prev || u.default_address || "");
+            syncAccountData();
+          }
+        }}
+        onProfileUpdated={(u) => {
+          setAuthUser(u);
+          if (u?.name) setCustomerName(u.name);
+          if (u?.phone) setCustomerPhone(u.phone);
+          if (u?.default_address) setDeliveryAddress(u.default_address);
+        }}
+        onLogout={() => {
+          logoutAccount();
+          setAuthUser(null);
+        }}
       />
     </div>
   );

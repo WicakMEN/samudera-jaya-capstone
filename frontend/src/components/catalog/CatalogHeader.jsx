@@ -1,4 +1,4 @@
-import { MapPin, ReceiptText, Search, ShoppingCart, X } from "lucide-react";
+import { MapPin, ReceiptText, Search, ShoppingCart, UserCircle2, X } from "lucide-react";
 import BrandWordmark from "../ui/BrandWordmark";
 import StatusChip from "../ui/StatusChip";
 
@@ -37,6 +37,8 @@ export default function CatalogHeader({
   storeStatus,
   cartCount,
   receiptCount = 0,
+  authUser = null,
+  onOpenAccount,
   onOpenCart,
   onOpenReceipts,
   categories,
@@ -79,6 +81,25 @@ export default function CatalogHeader({
               </span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={onOpenAccount}
+            className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-full border text-xs font-semibold shrink-0 transition ${
+              authUser
+                ? "border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
+                : "border-[#E5E5E5] bg-white text-[#525252] hover:bg-[#F5F5F5]"
+            }`}
+            aria-label={authUser ? `Akun ${authUser.name}` : "Masuk atau daftar (opsional)"}
+          >
+            {authUser?.avatar_url ? (
+              <img src={authUser.avatar_url} alt="" className="w-4 h-4 rounded-full object-cover" />
+            ) : (
+              <UserCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+            )}
+            <span className="max-w-[90px] truncate hidden sm:inline">
+              {authUser ? authUser.name.split(" ")[0] : "Akun"}
+            </span>
+          </button>
           <button
             type="button"
             onClick={onOpenCart}

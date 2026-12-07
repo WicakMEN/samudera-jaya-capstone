@@ -209,7 +209,7 @@ export const convertUnitQuantity = (qty, fromUnit, toUnit) => {
 export const resolveMediaUrl = (url) => {
   const clean = String(url || "").trim();
   if (!clean) return "";
-  if (clean.startsWith("/uploads/")) {
+  if (clean.startsWith("/uploads/") || clean.startsWith("/api/v1/")) {
     const apiBase =
       (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_BASE_URL) || "http://localhost:3000/api/v1";
     const origin = apiBase.replace(/\/api\/v1\/?$/, "");

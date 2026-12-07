@@ -28,7 +28,19 @@ import {
   adjustIngredient,
   checkStockSufficiency,
   getAnalyticsSummary,
-  getSalesExportRows
+  getSalesExportRows,
+  findUserByIdentifier,
+  findUserById,
+  findUserByGoogleOrEmail,
+  createUser,
+  updateUserProfile,
+  updateUserPassword,
+  createPasswordResetToken,
+  consumePasswordResetToken,
+  getOrdersByUser,
+  getEmailLogByPreviewToken,
+  getRecentEmailLogs,
+  toPublicUser
 } from "../data/store.js";
 import {
   STORE_INFO,
@@ -40,7 +52,26 @@ import {
   validateScheduledPickup
 } from "../data/storeConfig.js";
 import { HISTORICAL_OCR_BASELINE } from "../data/seedData.js";
-import { issueAdminToken, requireAdminAuth } from "../utils/auth.js";
+import {
+  hashPassword,
+  verifyPassword,
+  issueAdminToken,
+  optionalAuth,
+  requireAuth,
+  requireAdminAuth
+} from "../utils/auth.js";
+import {
+  getPublicAuthConfig,
+  getAdminIntegrationsConfig,
+  persistBackendEnv
+} from "../utils/runtimeEnv.js";
+import {
+  sendWelcomeEmail,
+  sendPasswordResetEmail,
+  sendOrderReceiptEmail,
+  sendPaymentStatusEmail,
+  sendTestEmail
+} from "../utils/emailService.js";
 import {
   buildAiLogsCsv,
   buildAiLogsReportPdf,
@@ -434,12 +465,13 @@ router.post("/uploads/payment-proof", upload.single("photo"), (req, res) => {
   }
 });
 
-router.post("/orders", async (req, res) => {
+router.post("/orders", optionalAuth, async (req, res) => {
   try {
     const body = req.body || {};
     const {
-      customer_name = "Pelanggan",
+      customer_name = req.authUser?.name || "Pelanggan",
       customer_phone = "",
+      customer_email = req.authUser?.email || "",
       notes = "",
       items = [],
       fulfillment_type = "pickup_now",
@@ -451,6 +483,14 @@ router.post("/orders", async (req, res) => {
       payment_method = null,
       payment_proof_url = ""
     } = body;
+
+    const cleanBuyerEmail = String(customer_email || "").trim().toLowerCase();
+    if (cleanBuyerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanBuyerEmail)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: "VALIDATION_ERROR", message: "Format email pembeli tidak valid.", details: [] }
+      });
+    }
 
     const allowedModes = ["pickup_now", "scheduled_pickup", "delivery"];
     const mode = allowedModes.includes(String(fulfillment_type)) ? String(fulfillment_type) : "pickup_now";
@@ -579,6 +619,8 @@ router.post("/orders", async (req, res) => {
     const newOrder = await createOrder({
       customer_name: String(customer_name).trim() || "Pelanggan",
       customer_phone: normPhone,
+      customer_email: cleanBuyerEmail,
+      user_id: req.authUser?.id || null,
       notes: String(notes).trim(),
       itemsResolved: resolvedItems,
       fulfillment_type: mode,
@@ -620,6 +662,19 @@ router.post("/orders", async (req, res) => {
     ].filter(Boolean).join("\n");
     const whatsapp_url = `https://wa.me/${getOwnerWa()}?text=${encodeURIComponent(waText)}`;
 
+    let emailDispatch = null;
+    if (cleanBuyerEmail) {
+      try {
+        emailDispatch = await sendOrderReceiptEmail({
+          toEmail: cleanBuyerEmail,
+          order: newOrder,
+          whatsappUrl: whatsapp_url
+        });
+      } catch {
+        emailDispatch = null;
+      }
+    }
+
     return res.status(201).json({
       success: true,
       message: "Pesanan masuk ke antrean kasir",
@@ -629,6 +684,8 @@ router.post("/orders", async (req, res) => {
         pickup_pin: newOrder.pickup_pin,
         customer_name: newOrder.customer_name,
         customer_phone: newOrder.customer_phone,
+        customer_email: newOrder.customer_email,
+        user_id: newOrder.user_id,
         fulfillment_type: newOrder.fulfillment_type,
         scheduled_at: newOrder.scheduled_at,
         delivery_address: newOrder.delivery_address,
@@ -644,6 +701,7 @@ router.post("/orders", async (req, res) => {
         status: newOrder.status,
         total_amount: newOrder.total_amount,
         whatsapp_url,
+        email_preview_url: emailDispatch?.preview_path || "",
         created_at: newOrder.created_at
       }
     });
@@ -755,6 +813,13 @@ router.patch("/orders/:id/payment", requireAdminAuth, async (req, res) => {
     if (result.alreadyCancelled) {
       return res.status(400).json({ success: false, error: { code: "ALREADY_CANCELLED", message: "Pesanan sudah dibatalkan", details: [] } });
     }
+    if (result.order?.customer_email) {
+      sendPaymentStatusEmail({
+        toEmail: result.order.customer_email,
+        order: result.order,
+        statusLabel: action === "approve" ? "Lunas" : "Ditolak"
+      }).catch(() => {});
+    }
     return res.json({
       success: true,
       message: action === "approve"
@@ -797,6 +862,13 @@ router.patch("/orders/:id/status", requireAdminAuth, async (req, res) => {
     }
     const order = result.order;
     const deductionResult = result.deduction;
+    if (order?.customer_email && status === "Selesai") {
+      sendPaymentStatusEmail({
+        toEmail: order.customer_email,
+        order,
+        statusLabel: "Selesai"
+      }).catch(() => {});
+    }
     return res.json({
       success: true,
       message: status === "Selesai" ? "Pesanan selesai dan stok bahan baku berhasil dipotong" : "Pesanan dibatalkan",
@@ -1098,17 +1170,466 @@ router.get("/reports/export", requireAdminAuth, async (req, res) => {
   }
 });
 
-// 1.12 Auth (Publik)
-router.post("/auth/login", (req, res) => {
-  const { username = "", password = "" } = req.body || {};
-  const validUser = process.env.ADMIN_USERNAME || "admin";
-  const validPass = process.env.ADMIN_PASSWORD || "samudera2026";
-  if (username.trim() !== validUser || password !== validPass) {
-    return res.status(401).json({ success: false, error: { code: "INVALID_CREDENTIALS", message: "Username atau password salah", details: [] } });
+// 1.12 Auth Database-Backed, Opsional untuk Pembeli, Google OAuth, Forgot/Reset Password & Email
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+router.get("/auth/config", (_req, res) => {
+  return res.json({
+    success: true,
+    message: "Konfigurasi autentikasi dan email diambil",
+    data: getPublicAuthConfig()
+  });
+});
+
+router.post("/auth/register", async (req, res) => {
+  try {
+    const {
+      name = "",
+      email = "",
+      username = "",
+      password = "",
+      phone = ""
+    } = req.body || {};
+
+    const cleanName = String(name).trim();
+    const cleanEmail = String(email).trim().toLowerCase();
+    const cleanUser = String(username || "").trim();
+    const cleanPass = String(password || "");
+    const normPhone = phone ? normalizePhoneNumber(phone) : "";
+
+    if (cleanName.length < 2) {
+      return res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", message: "Nama lengkap minimal 2 karakter.", details: [] } });
+    }
+    if (!EMAIL_RE.test(cleanEmail)) {
+      return res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", message: "Format email tidak valid.", details: [] } });
+    }
+    if (cleanPass.length < 6) {
+      return res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", message: "Password minimal 6 karakter.", details: [] } });
+    }
+    if (phone && !isValidIndonesianPhone(phone)) {
+      return res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", message: "Format nomor WhatsApp tidak valid (contoh 0812...).", details: [] } });
+    }
+
+    const existingEmail = await findUserByIdentifier(cleanEmail);
+    if (existingEmail) {
+      return res.status(409).json({ success: false, error: { code: "EMAIL_EXISTS", message: "Email ini sudah terdaftar. Silakan masuk atau gunakan Lupa Password.", details: [] } });
+    }
+    if (cleanUser) {
+      const existingUsername = await findUserByIdentifier(cleanUser);
+      if (existingUsername) {
+        return res.status(409).json({ success: false, error: { code: "USERNAME_EXISTS", message: "Username sudah digunakan.", details: [] } });
+      }
+    }
+
+    const created = await createUser({
+      username: cleanUser || undefined,
+      email: cleanEmail,
+      name: cleanName,
+      phone: normPhone,
+      password_hash: hashPassword(cleanPass),
+      role: "customer",
+      is_verified: false
+    });
+
+    const emailRes = await sendWelcomeEmail({
+      toEmail: created.email,
+      toName: created.name,
+      authMethod: "email"
+    }).catch(() => null);
+
+    const publicUser = toPublicUser(created);
+    const token = issueAdminToken(publicUser);
+    return res.status(201).json({
+      success: true,
+      message: "Registrasi akun berhasil!",
+      data: {
+        token,
+        user: publicUser,
+        email_preview_url: emailRes?.preview_path || ""
+      }
+    });
+  } catch (e) {
+    return sendInternalError(res, e);
   }
-  const user = { username: validUser, role: "owner" };
-  const token = issueAdminToken(user);
-  return res.json({ success: true, message: "Login berhasil", data: { token, user } });
+});
+
+router.post("/auth/login", async (req, res) => {
+  try {
+    const { identifier = "", username = "", email = "", password = "" } = req.body || {};
+    const loginId = String(identifier || username || email || "").trim();
+    const rawPass = String(password || "");
+
+    if (!loginId || !rawPass) {
+      return res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", message: "Email/username dan password wajib diisi.", details: [] } });
+    }
+
+    const found = await findUserByIdentifier(loginId);
+    if (found) {
+      if (!found.password_hash) {
+        return res.status(401).json({
+          success: false,
+          error: {
+            code: "GOOGLE_ACCOUNT_ONLY",
+            message: "Akun ini terdaftar via Google. Silakan klik 'Masuk dengan Google' atau gunakan 'Lupa Password' untuk membuat password.",
+            details: []
+          }
+        });
+      }
+      if (!verifyPassword(rawPass, found.password_hash)) {
+        return res.status(401).json({ success: false, error: { code: "INVALID_CREDENTIALS", message: "Username/email atau password salah.", details: [] } });
+      }
+      const publicUser = toPublicUser(found);
+      const token = issueAdminToken(publicUser);
+      return res.json({ success: true, message: "Login berhasil", data: { token, user: publicUser } });
+    }
+
+    // Fallback backward-compatible dengan kredensial env default admin
+    const validUser = process.env.ADMIN_USERNAME || "admin";
+    const validPass = process.env.ADMIN_PASSWORD || "samudera2026";
+    if (loginId === validUser && rawPass === validPass) {
+      const user = { id: 1, username: validUser, email: process.env.ADMIN_EMAIL || "admin@samuderajaya.id", name: "Pemilik Samudera Jaya", role: "owner" };
+      const token = issueAdminToken(user);
+      return res.json({ success: true, message: "Login berhasil", data: { token, user } });
+    }
+
+    return res.status(401).json({ success: false, error: { code: "INVALID_CREDENTIALS", message: "Username/email atau password salah.", details: [] } });
+  } catch (e) {
+    return sendInternalError(res, e);
+  }
+});
+
+router.post("/auth/google", async (req, res) => {
+  try {
+    const googleClientId = String(process.env.GOOGLE_CLIENT_ID || "").trim();
+    if (!googleClientId) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: "GOOGLE_NOT_CONFIGURED",
+          message: "Google Client ID belum dipasang oleh pemilik di Pengaturan Integrasi / .env backend.",
+          details: []
+        }
+      });
+    }
+
+    const { credential = "", access_token = "" } = req.body || {};
+    if (!credential && !access_token) {
+      return res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", message: "Token Google tidak ditemukan.", details: [] } });
+    }
+
+    let profile = null;
+    if (credential) {
+      const r = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`, {
+        signal: AbortSignal.timeout(8000)
+      });
+      if (!r.ok) {
+        return res.status(401).json({ success: false, error: { code: "INVALID_GOOGLE_TOKEN", message: "Token Google tidak valid atau kedaluwarsa.", details: [] } });
+      }
+      const data = await r.json();
+      if (data.aud !== googleClientId) {
+        return res.status(401).json({ success: false, error: { code: "INVALID_GOOGLE_AUDIENCE", message: "Client ID token Google tidak cocok dengan aplikasi ini.", details: [] } });
+      }
+      if (data.email_verified !== true && data.email_verified !== "true") {
+        return res.status(401).json({ success: false, error: { code: "EMAIL_NOT_VERIFIED", message: "Email akun Google Anda belum terverifikasi.", details: [] } });
+      }
+      profile = {
+        googleId: String(data.sub || ""),
+        email: String(data.email || "").toLowerCase(),
+        name: String(data.name || data.email?.split("@")[0] || "Pengguna Google"),
+        avatarUrl: String(data.picture || "")
+      };
+    } else {
+      const r = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+        headers: { Authorization: `Bearer ${access_token}` },
+        signal: AbortSignal.timeout(8000)
+      });
+      if (!r.ok) {
+        return res.status(401).json({ success: false, error: { code: "INVALID_GOOGLE_TOKEN", message: "Sesi akses Google tidak valid.", details: [] } });
+      }
+      const data = await r.json();
+      profile = {
+        googleId: String(data.sub || ""),
+        email: String(data.email || "").toLowerCase(),
+        name: String(data.name || data.email?.split("@")[0] || "Pengguna Google"),
+        avatarUrl: String(data.picture || "")
+      };
+    }
+
+    if (!profile?.email || !profile?.googleId) {
+      return res.status(401).json({ success: false, error: { code: "INVALID_GOOGLE_PROFILE", message: "Profil email Google tidak tersedia.", details: [] } });
+    }
+
+    let user = await findUserByGoogleOrEmail(profile.googleId, profile.email);
+    let isNewUser = false;
+    let emailPreviewUrl = "";
+
+    if (user) {
+      user = await updateUserProfile(user.id, {
+        google_id: user.google_id || profile.googleId,
+        avatar_url: user.avatar_url || profile.avatarUrl,
+        is_verified: true
+      });
+    } else {
+      isNewUser = true;
+      user = await createUser({
+        email: profile.email,
+        name: profile.name,
+        google_id: profile.googleId,
+        avatar_url: profile.avatarUrl,
+        role: "customer",
+        is_verified: true
+      });
+      const emailRes = await sendWelcomeEmail({
+        toEmail: user.email,
+        toName: user.name,
+        authMethod: "google"
+      }).catch(() => null);
+      emailPreviewUrl = emailRes?.preview_path || "";
+    }
+
+    const publicUser = toPublicUser(user);
+    const token = issueAdminToken(publicUser);
+    return res.json({
+      success: true,
+      message: isNewUser ? "Akun berhasil dibuat dengan Google!" : "Login dengan Google berhasil!",
+      data: {
+        token,
+        user: publicUser,
+        is_new_user: isNewUser,
+        email_preview_url: emailPreviewUrl
+      }
+    });
+  } catch (e) {
+    return sendInternalError(res, e);
+  }
+});
+
+router.post("/auth/forgot-password", async (req, res) => {
+  try {
+    const cleanEmail = String(req.body?.email || "").trim().toLowerCase();
+    if (!EMAIL_RE.test(cleanEmail)) {
+      return res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", message: "Masukkan alamat email yang valid.", details: [] } });
+    }
+    const user = await findUserByIdentifier(cleanEmail);
+    const cfg = getPublicAuthConfig();
+
+    if (!user) {
+      // Respon netral untuk mencegah enumerasi akun
+      return res.json({
+        success: true,
+        message: "Jika email terdaftar di sistem kami, kode OTP dan tautan reset password telah dikirim.",
+        data: { sent: true, smtp_configured: cfg.smtp_configured, preview_url: "" }
+      });
+    }
+
+    const { otpCode, resetToken } = await createPasswordResetToken({
+      userId: user.id,
+      email: user.email,
+      ttlMinutes: 15
+    });
+
+    const emailRes = await sendPasswordResetEmail({
+      toEmail: user.email,
+      toName: user.name,
+      otpCode,
+      resetToken,
+      expiresMinutes: 15
+    });
+
+    return res.json({
+      success: true,
+      message: cfg.smtp_configured
+        ? `Kode OTP reset password telah dikirim ke ${user.email}.`
+        : "Email reset password dibuat! Karena SMTP belum diset, buka Pratinjau Email Gratis untuk melihat kode OTP.",
+      data: {
+        sent: true,
+        smtp_configured: cfg.smtp_configured,
+        delivery_status: emailRes.delivery_status,
+        preview_url: cfg.smtp_configured ? "" : emailRes.preview_path
+      }
+    });
+  } catch (e) {
+    return sendInternalError(res, e);
+  }
+});
+
+router.post("/auth/reset-password", async (req, res) => {
+  try {
+    const cleanEmail = String(req.body?.email || "").trim().toLowerCase();
+    const otpOrToken = String(req.body?.otp || req.body?.token || req.body?.otp_or_token || "").trim();
+    const newPassword = String(req.body?.new_password || "");
+
+    if (newPassword.length < 6) {
+      return res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", message: "Password baru minimal 6 karakter.", details: [] } });
+    }
+    const consumed = await consumePasswordResetToken({ email: cleanEmail, otpOrToken });
+    if (!consumed.ok) {
+      return res.status(400).json({ success: false, error: { code: "INVALID_RESET_TOKEN", message: consumed.message, details: [] } });
+    }
+
+    await updateUserPassword(consumed.user_id, hashPassword(newPassword));
+    return res.json({
+      success: true,
+      message: "Password berhasil diperbarui! Silakan masuk menggunakan password baru Anda.",
+      data: { email: consumed.email }
+    });
+  } catch (e) {
+    return sendInternalError(res, e);
+  }
+});
+
+router.get("/auth/me", requireAuth, async (req, res) => {
+  try {
+    const user = req.authUser?.id ? await findUserById(req.authUser.id) : await findUserByIdentifier(req.authUser?.username);
+    if (!user) {
+      return res.status(404).json({ success: false, error: { code: "NOT_FOUND", message: "Akun tidak ditemukan.", details: [] } });
+    }
+    return res.json({ success: true, message: "Profil akun diambil", data: toPublicUser(user) });
+  } catch (e) {
+    return sendInternalError(res, e);
+  }
+});
+
+router.patch("/auth/me", requireAuth, async (req, res) => {
+  try {
+    const user = req.authUser?.id ? await findUserById(req.authUser.id) : await findUserByIdentifier(req.authUser?.username);
+    if (!user) {
+      return res.status(404).json({ success: false, error: { code: "NOT_FOUND", message: "Akun tidak ditemukan.", details: [] } });
+    }
+    const body = req.body || {};
+    const patch = {};
+    if (body.name !== undefined) {
+      if (String(body.name).trim().length < 2) {
+        return res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", message: "Nama minimal 2 karakter.", details: [] } });
+      }
+      patch.name = String(body.name).trim();
+    }
+    if (body.phone !== undefined) {
+      if (body.phone && !isValidIndonesianPhone(body.phone)) {
+        return res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", message: "Format WhatsApp tidak valid.", details: [] } });
+      }
+      patch.phone = body.phone ? normalizePhoneNumber(body.phone) : "";
+    }
+    if (body.default_address !== undefined) {
+      patch.default_address = String(body.default_address || "").trim();
+    }
+    if (body.new_password) {
+      if (String(body.new_password).length < 6) {
+        return res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", message: "Password baru minimal 6 karakter.", details: [] } });
+      }
+      if (user.password_hash && !verifyPassword(String(body.current_password || ""), user.password_hash)) {
+        return res.status(400).json({ success: false, error: { code: "INVALID_CURRENT_PASSWORD", message: "Password saat ini tidak cocok.", details: [] } });
+      }
+      await updateUserPassword(user.id, hashPassword(String(body.new_password)));
+    }
+    const updated = await updateUserProfile(user.id, patch);
+    return res.json({ success: true, message: "Profil diperbarui", data: toPublicUser(updated) });
+  } catch (e) {
+    return sendInternalError(res, e);
+  }
+});
+
+router.get("/my/orders", requireAuth, async (req, res) => {
+  try {
+    const list = await getOrdersByUser(req.authUser?.id, req.authUser?.email);
+    const enriched = list.map((o) => ({
+      ...o,
+      whatsapp_url: `https://wa.me/${getOwnerWa()}?text=${encodeURIComponent(`Halo Samudera Jaya, cek pesanan ${o.order_code} (PIN ${o.pickup_pin || "-"})`)}`
+    }));
+    return res.json({ success: true, message: "Riwayat pesanan akun diambil", data: enriched });
+  } catch (e) {
+    return sendInternalError(res, e);
+  }
+});
+
+// 1.13 Email Preview HTML & Pengaturan Integrasi Email / Google OAuth (Gratis)
+router.get("/emails/preview/:previewToken", async (req, res) => {
+  try {
+    const row = await getEmailLogByPreviewToken(req.params.previewToken);
+    if (!row) {
+      return res.status(404).send("<h3>Pratinjau email tidak ditemukan.</h3>");
+    }
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    return res.send(row.html_body);
+  } catch (e) {
+    return sendInternalError(res, e);
+  }
+});
+
+router.get("/admin/emails", requireAdminAuth, async (req, res) => {
+  try {
+    const limit = Number(req.query.limit || 50);
+    const rows = await getRecentEmailLogs(limit);
+    const formatted = rows.map((r) => ({
+      ...r,
+      preview_path: `/api/v1/emails/preview/${r.preview_token}`
+    }));
+    return res.json({ success: true, message: "Riwayat email sistem berhasil diambil", data: formatted });
+  } catch (e) {
+    return sendInternalError(res, e);
+  }
+});
+
+router.post("/admin/emails/test", requireAdminAuth, async (req, res) => {
+  try {
+    const cfg = getAdminIntegrationsConfig();
+    const toEmail = String(req.body?.to_email || cfg.admin_email || cfg.smtp_user || "").trim();
+    if (!EMAIL_RE.test(toEmail)) {
+      return res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", message: "Masukkan email tujuan tes yang valid.", details: [] } });
+    }
+    const result = await sendTestEmail({ toEmail });
+    return res.json({
+      success: true,
+      message: result.delivery_status === "sent_smtp"
+        ? `Email tes berhasil dikirim nyata ke ${toEmail}!`
+        : result.delivery_status === "smtp_error"
+          ? `Gagal via SMTP (${result.error_message}), email disimpan ke Kotak Preview.`
+          : `Email tes siap di Kotak Preview Gratis (SMTP belum diisi).`,
+      data: result
+    });
+  } catch (e) {
+    return sendInternalError(res, e);
+  }
+});
+
+router.get("/admin/integrations", requireAdminAuth, (_req, res) => {
+  return res.json({
+    success: true,
+    message: "Konfigurasi integrasi email dan Google Auth diambil",
+    data: getAdminIntegrationsConfig()
+  });
+});
+
+router.patch("/admin/integrations", requireAdminAuth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const updates = {};
+    if (b.google_client_id !== undefined) updates.GOOGLE_CLIENT_ID = String(b.google_client_id).trim();
+    if (b.smtp_host !== undefined) updates.SMTP_HOST = String(b.smtp_host).trim() || "smtp.gmail.com";
+    if (b.smtp_port !== undefined) updates.SMTP_PORT = String(Number(b.smtp_port) || 587);
+    if (b.smtp_user !== undefined) updates.SMTP_USER = String(b.smtp_user).trim();
+    if (b.clear_smtp_pass) updates.SMTP_PASS = "";
+    else if (b.smtp_pass !== undefined && String(b.smtp_pass).trim()) updates.SMTP_PASS = String(b.smtp_pass).trim();
+    if (b.smtp_from_name !== undefined) updates.SMTP_FROM_NAME = String(b.smtp_from_name).trim() || "Bakso Samudera Jaya";
+    if (b.smtp_from_email !== undefined) updates.SMTP_FROM_EMAIL = String(b.smtp_from_email).trim();
+    if (b.public_app_url !== undefined) updates.PUBLIC_APP_URL = String(b.public_app_url).trim() || "http://localhost:5173";
+    if (b.admin_email !== undefined && EMAIL_RE.test(String(b.admin_email).trim())) {
+      const nextAdminEmail = String(b.admin_email).trim().toLowerCase();
+      updates.ADMIN_EMAIL = nextAdminEmail;
+      if (req.adminUser?.id) {
+        await updateUserProfile(req.adminUser.id, { email: nextAdminEmail });
+      }
+    }
+
+    persistBackendEnv(updates);
+    return res.json({
+      success: true,
+      message: "Konfigurasi integrasi disimpan.",
+      data: getAdminIntegrationsConfig()
+    });
+  } catch (e) {
+    return sendInternalError(res, e);
+  }
 });
 
 // 2. Proxy ke FastAPI AI Service (Side Quest Playbook) (Admin)

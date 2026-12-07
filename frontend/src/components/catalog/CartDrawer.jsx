@@ -98,6 +98,8 @@ export default function CartDrawer({
   onCustomerName,
   customerPhone = "",
   onCustomerPhone,
+  customerEmail = "",
+  onCustomerEmail,
   notes,
   onNotes,
   errors,
@@ -616,6 +618,15 @@ export default function CartDrawer({
                       placeholder="Contoh: 081234567890"
                       autoComplete="tel"
                       error={errors.customerPhone}
+                    />
+                    <FormField
+                      label="Email Nota & Notifikasi Status (opsional)"
+                      type="email"
+                      value={customerEmail}
+                      onChange={(e) => onCustomerEmail?.(e.target.value)}
+                      placeholder="nama@gmail.com (opsional, untuk salinan nota)"
+                      autoComplete="email"
+                      error={errors.customerEmail}
                     />
                   </div>
 
