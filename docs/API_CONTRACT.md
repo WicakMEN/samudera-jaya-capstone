@@ -303,7 +303,8 @@ Kode status HTTP utama: `200 OK`, `201 Created`, `400 Bad Request`, `404 Not Fou
 
 ### 1.10 Ringkasan Analitik Bisnis & Rekomendasi Belanja (Data Science)
 - **Endpoint:** `GET /api/v1/analytics/summary?days=7`
-- **Deskripsi:** Mengambil data grafik tren penjualan harian, menu terlaris, dan estimasi kebutuhan belanja stok berikutnya. Jika data transaksi masih kosong, tetap mengembalikan `200 OK` dengan `is_empty: true`.
+- **Deskripsi:** Mengambil data grafik tren penjualan harian, menu terlaris, dan estimasi kebutuhan belanja stok berikutnya menggunakan rumus **Data-Driven Reorder Point (ROP)** (`avg_daily_usage * lead_time + safety_stock`). Parameter `days` mendukung `1`–`365` atau `"all"`. Jika data transaksi selesai kosong, tetap mengembalikan `200 OK` dengan `is_empty: true`.
+- **Endpoint Pendukung Baseline Historis:** `GET /api/v1/analytics/historical-baseline` (mengembalikan ringkasan statistik deskriptif anonim dari 17 catatan penjualan manual UMKM yang terbaca OCR, terpisah dari data transaksi operasional langsung).
 - **Respons `200 OK`:**
 ```json
 {
@@ -311,25 +312,34 @@ Kode status HTTP utama: `200 OK`, `201 Created`, `400 Bad Request`, `404 Not Fou
   "message": "Data analitik berhasil diambil",
   "data": {
     "is_empty": false,
+    "period_days": 7,
+    "active_sales_days": 7,
     "total_revenue": 2450000,
     "total_orders": 142,
+    "avg_order_value": 17254,
     "daily_sales_trend": [
       { "date": "2026-11-20", "revenue": 320000, "orders": 19 },
       { "date": "2026-11-21", "revenue": 385000, "orders": 22 }
     ],
     "top_menus": [
-      { "menu_id": 1, "name": "Mie Ayam Original", "total_sold": 85 },
-      { "menu_id": 2, "name": "Bakso Yamin", "total_sold": 57 }
+      { "menu_id": 1, "name": "Mie Ayam", "total_sold": 85, "revenue": 935000 },
+      { "menu_id": 7, "name": "Mie Yamin Bakso", "total_sold": 57, "revenue": 855000 }
     ],
     "restock_recommendations": [
       {
-        "ingredient_id": 1,
-        "name": "Mie Basah",
-        "current_stock": 1200,
-        "rop": 1500,
-        "recommended_buy_qty": 5000,
-        "unit": "gram",
-        "priority": "high"
+        "ingredient_id": 4,
+        "name": "Kemasan Bowl",
+        "current_stock": 22,
+        "rop": 25,
+        "baseline_rop": 25,
+        "calculated_rop": 10,
+        "avg_daily_usage": 5.29,
+        "safety_stock": 2.65,
+        "days_of_supply": 4.2,
+        "rop_method": "data_driven",
+        "recommended_buy_qty": 55,
+        "unit": "pcs",
+        "priority": "medium"
       }
     ]
   }
@@ -340,8 +350,8 @@ Kode status HTTP utama: `200 OK`, `201 Created`, `400 Bad Request`, `404 Not Fou
 
 ### 1.11 Ekspor Laporan Penjualan (Fitur Tambahan)
 - **Endpoint:** `GET /api/v1/reports/sales/export?format=csv&start_date=2026-11-01&end_date=2026-11-30`
-- **Deskripsi:** Mengunduh rekapitulasi penjualan berkala dalam format `csv` atau `pdf`.
-- **Respons `200 OK`:** File stream (`text/csv` atau `application/pdf`) dengan header `Content-Disposition: attachment; filename="laporan-penjualan.csv"`.
+- **Deskripsi:** Mengunduh rekapitulasi penjualan berkala (status `Selesai`) dalam format `csv` atau `pdf`, dengan filter opsional `start_date` dan `end_date` (`YYYY-MM-DD`).
+- **Respons `200 OK`:** File stream (`text/csv` atau `application/pdf`) dengan header `Content-Disposition: attachment; filename="laporan-penjualan-samudera-jaya.csv"` (atau `.pdf`).
 
 ---
 
