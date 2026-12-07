@@ -3,8 +3,10 @@ import { Link } from "react-router-dom";
 import {
   ShoppingCart,
   Package,
-  ReceiptText,
+  Bot,
   BarChart3,
+  UtensilsCrossed,
+  Mail,
   AlertTriangle,
   CheckCircle2,
   AlertCircle,
@@ -24,14 +26,16 @@ export const NAV_GROUPS = [
     label: "Operasional",
     items: [
       { id: "kasir", label: "Kasir & Antrean", short: "Kasir", icon: ShoppingCart, badge: "pending", tone: "amber" },
+      { id: "menu", label: "Menu & Promo", short: "Menu", icon: UtensilsCrossed },
       { id: "inventaris", label: "Inventaris & ROP", short: "Stok", icon: Package, badge: "low", tone: "red" }
     ]
   },
   {
-    label: "Restock & Laporan",
+    label: "AI & Laporan",
     items: [
-      { id: "ai-restock", label: "Asisten AI Restock", short: "AI", icon: ReceiptText },
-      { id: "analitik", label: "Analitik Bisnis", short: "Analitik", icon: BarChart3 }
+      { id: "ai-restock", label: "Asisten AI Cerdas", short: "AI", icon: Bot },
+      { id: "analitik", label: "Analitik & Laporan", short: "Analitik", icon: BarChart3 },
+      { id: "integrasi", label: "Email & Integrasi", short: "Email", icon: Mail }
     ]
   }
 ];
@@ -299,13 +303,13 @@ export default function DashboardShell({
         aria-label="Navigasi dashboard"
         className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#E5E5E5] shadow-fd-lg pb-[env(safe-area-inset-bottom)]"
       >
-        <ul data-tour="nav-all" className="grid grid-cols-4">
+        <ul data-tour="nav-all" className="flex overflow-x-auto no-scrollbar">
           {NAV_GROUPS.flatMap((g) => g.items).map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             const count = countFor(item);
             return (
-              <li key={item.id}>
+              <li key={item.id} className="flex-1 min-w-[60px]">
                 <button
                   type="button"
                   data-tour={`nav-${item.id}`}

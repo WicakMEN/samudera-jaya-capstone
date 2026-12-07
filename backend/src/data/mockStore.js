@@ -4,9 +4,11 @@
 import {
   SEED_INGREDIENTS,
   SEED_MENUS,
+  SEED_PROMOS,
   SEED_RECIPES,
   createSeedOrders
 } from "./seedData.js";
+import { hashPassword } from "../utils/auth.js";
 
 function round2(value) {
   return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
@@ -15,8 +17,12 @@ function round2(value) {
 export const ingredients = [];
 export const recipes = {};
 export const menus = [];
+export const promotions = [];
 export const orders = [];
 export const stockLogs = [];
+export const users = [];
+export const passwordResets = [];
+export const emailLogs = [];
 
 export function resetMockStore(referenceNow = new Date()) {
   const nowIso = referenceNow.toISOString();
@@ -36,17 +42,44 @@ export function resetMockStore(referenceNow = new Date()) {
   menus.splice(
     0,
     menus.length,
-    ...SEED_MENUS.map(({ data_source: _ds, ...menu }) => ({ ...menu }))
+    ...SEED_MENUS.map(({ data_source: _ds, ...menu }) => ({ is_active: true, ...menu }))
+  );
+  promotions.splice(
+    0,
+    promotions.length,
+    ...SEED_PROMOS.map((p) => ({ ...p, created_at: nowIso }))
   );
   orders.splice(0, orders.length, ...createSeedOrders(referenceNow));
   stockLogs.splice(0, stockLogs.length);
+
+  const ownerUsername = process.env.ADMIN_USERNAME || "admin";
+  const ownerPassword = process.env.ADMIN_PASSWORD || "samudera2026";
+  const ownerEmail = (process.env.ADMIN_EMAIL || "admin@samuderajaya.id").trim().toLowerCase();
+  users.splice(0, users.length, {
+    id: 1,
+    username: ownerUsername,
+    email: ownerEmail,
+    name: "Pemilik Samudera Jaya",
+    phone: process.env.OWNER_WHATSAPP_NUMBER || "6281234567890",
+    default_address: "Cinunuk, Kec. Cileunyi, Kab. Bandung",
+    password_hash: hashPassword(ownerPassword),
+    google_id: null,
+    avatar_url: "",
+    role: "owner",
+    is_verified: true,
+    created_at: nowIso
+  });
+  passwordResets.splice(0, passwordResets.length);
+  emailLogs.splice(0, emailLogs.length);
 }
 
 resetMockStore();
 
 export function computeMaxServings(menuId) {
+  const menu = menus.find((m) => m.id === Number(menuId));
+  if (menu && menu.is_active === false) return 0;
   const recipe = recipes[menuId] || [];
-  if (recipe.length === 0) return 0;
+  if (recipe.length === 0) return 50;
   let minServings = Infinity;
   for (const r of recipe) {
     const ing = ingredients.find((i) => i.id === r.ingredient_id);

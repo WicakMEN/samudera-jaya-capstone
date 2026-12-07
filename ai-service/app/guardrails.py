@@ -19,7 +19,7 @@ NON_RESTOCK_PATTERNS = [
     re.compile(r"\bresep\s+(?:cara\s+)?(?:membuat|bikin|masak)\b", re.IGNORECASE),
     re.compile(r"\b(?:rekomendasi\s+(?:film|wisata|hp)|cuaca\s+hari\s+ini|pemenang\s+piala\s+dunia|jadwal\s+pertandingan)\b", re.IGNORECASE),
     re.compile(r"\b(?:mau\s+pes[ae]n|pes[ae]n\s+mie|diantar\s+ke|buka\s+(?:gak|nggak|tidak)|bungkusin|tanpa\s+seledri|pisah\s+kuah|bayar\s+(?:pakai\s+)?qris)\b", re.IGNORECASE),
-    re.compile(r"\b(?:bensin|pertamax|solar|semen|pasir|oli\s+motor|pulsa|laptop|sepatu)\b", re.IGNORECASE),
+    re.compile(r"\b(?:bensin|pertamax|pertalite|solar|semen|pasir|oli\s+motor|pulsa|kuota|laptop|sepatu|sandal|baju|kemeja|celana|tas|buku|sabun|shampoo|deterjen|rokok|obat|kosmetik|cat\s+tembok|kabel)\b", re.IGNORECASE),
 ]
 
 # Batas wajar per satuan untuk operasional harian/mingguan UMKM: (hard_max, warn_above)
@@ -87,7 +87,7 @@ def validate_restock_request(
         model = load_intent_model()
         if model is not None:
             predicted_intent = str(model.predict([clean_text])[0])
-            if predicted_intent == "out_of_scope":
+            if predicted_intent == "out_of_scope" and len(extracted_items) == 0:
                 return (
                     False,
                     "out_of_scope",

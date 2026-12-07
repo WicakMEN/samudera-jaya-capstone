@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { SlidersHorizontal } from "lucide-react";
-import { adjustIngredientStock, restockIngredients } from "../../services/api";
-import { MAX_RESTOCK_QTY, getStockStatus } from "../../utils/format";
+import { Download, FileText, SlidersHorizontal } from "lucide-react";
+import { adjustIngredientStock, downloadReport, restockIngredients } from "../../services/api";
+import { MAX_RESTOCK_QTY, formatDateTime, getStockStatus } from "../../utils/format";
 import StatusChip from "../ui/StatusChip";
 import FormField from "../ui/FormField";
 import ConfirmDialog from "../ui/ConfirmDialog";
@@ -18,7 +18,7 @@ function StockBar({ ing }) {
   );
 }
 
-export default function InventoryTab({ ingredients, loading, notify, refresh, prefill }) {
+export default function InventoryTab({ ingredients, stockLogs = [], loading, notify, refresh, prefill }) {
   const sorted = useMemo(
     () =>
       [...ingredients].sort(
@@ -115,11 +115,31 @@ export default function InventoryTab({ ingredients, loading, notify, refresh, pr
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
       <section aria-labelledby="stock-title" className="xl:col-span-7 bg-white rounded-xl shadow-fd-sm p-5 space-y-4">
-        <div>
-          <h2 id="stock-title" className="text-lg font-semibold">
-            Stok bahan baku dan batas ROP
-          </h2>
-          <p className="text-sm text-[#525252]">Bahan yang sudah mencapai batas ROP ditampilkan paling atas. Garis hitam pada bar menandai batas ROP.</p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 id="stock-title" className="text-lg font-semibold">
+              Stok bahan baku dan batas ROP
+            </h2>
+            <p className="text-sm text-[#525252]">Bahan yang sudah mencapai batas ROP ditampilkan paling atas. Garis hitam pada bar menandai batas ROP.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => downloadReport({ type: "low_stock", format: "pdf" }).catch(() => notify?.("error", "Gagal mengunduh PDF stok kurang."))}
+              className="min-h-[38px] px-3 rounded-xl bg-[#171717] text-white text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[#262626]"
+            >
+              <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+              Stok Kurang PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => downloadReport({ type: "inventory", format: "csv" }).catch(() => notify?.("error", "Gagal mengunduh CSV inventaris."))}
+              className="min-h-[38px] px-3 rounded-xl border border-[#E5E5E5] bg-white text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[#F5F5F5]"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              Stok CSV
+            </button>
+          </div>
         </div>
 
         {loading ? (
@@ -271,6 +291,47 @@ export default function InventoryTab({ ingredients, loading, notify, refresh, pr
             {saving ? "Menyimpan..." : "Tambah Stok Manual"}
           </button>
         </form>
+      </section>
+
+      <section aria-labelledby="logs-title" className="xl:col-span-7 bg-white rounded-xl shadow-fd-sm p-5 space-y-3">
+        <div>
+          <h2 id="logs-title" className="text-lg font-semibold">
+            Riwayat mutasi stok terbaru
+          </h2>
+          <p className="text-sm text-[#525252]">Catatan otomatis pemotongan resep, restock AI/manual, dan penyesuaian fisik.</p>
+        </div>
+        {stockLogs.length === 0 ? (
+          <p className="text-sm text-[#525252] rounded-xl border border-dashed border-[#E5E5E5] p-6 text-center">
+            Belum ada mutasi stok pada sesi ini. Mutasi akan tercatat otomatis saat pesanan selesai, restock, atau penyesuaian.
+          </p>
+        ) : (
+          <ul className="divide-y divide-[#F5F5F5] max-h-80 overflow-y-auto pr-1">
+            {stockLogs.slice(0, 15).map((log) => {
+              const label =
+                log.type === "restock" ? "Restock" : log.type === "deduction" ? "Terpakai" : "Penyesuaian";
+              const tone = log.type === "restock" ? "success" : log.type === "deduction" ? "warning" : "info";
+              return (
+                <li key={log.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <div className="min-w-[180px]">
+                    <div className="flex items-center gap-2">
+                      <StatusChip tone={tone}>{label}</StatusChip>
+                      <span className="font-semibold">{log.ingredient_name}</span>
+                    </div>
+                    <p className="text-xs text-[#525252] mt-0.5">{log.reason || log.notes || log.source || "-"}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="font-semibold">
+                      {log.previous_stock !== null && log.new_stock !== null
+                        ? `${Number(log.previous_stock).toLocaleString("id-ID")} → ${Number(log.new_stock).toLocaleString("id-ID")} ${log.unit}`
+                        : `${Number(log.qty || 0).toLocaleString("id-ID")} ${log.unit}`}
+                    </p>
+                    <p className="text-xs text-[#525252]">{formatDateTime(log.at)}</p>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </section>
 
       <ConfirmDialog

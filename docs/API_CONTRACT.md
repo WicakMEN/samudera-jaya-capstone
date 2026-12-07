@@ -7,8 +7,9 @@ Dokumen ini mendefinisikan kontrak skema REST API antara **Frontend (Vite/React)
 ## Konvensi Umum
 
 - **Base URL Backend (Node.js/Express):** `http://localhost:3000/api/v1` (atau URL deployment Railway/Render)
-- **Base URL AI Service (FastAPI):** `http://localhost:8000/api/v1/ai` (atau URL deployment Railway/Render)
+- **Base URL AI Service (FastAPI):** `http://localhost:8000/api/v1/ai` (atau melalui proxy Backend `/api/v1/ai/*`)
 - **Content-Type:** `application/json` (kecuali unggah foto nota pada endpoint AI yang mendukung `multipart/form-data`).
+- **Autentikasi Internal:** Seluruh endpoint Dashboard/Kasir/Inventaris/Analitik/Ekspor/Proxy AI mewajibkan header `Authorization: Bearer <token>` hasil `POST /api/v1/auth/login` (mengembalikan `401 UNAUTHORIZED` jika tidak valid). Endpoint publik hanya `GET /health`, `GET /menus`, `POST /orders`, dan `POST /auth/login`.
 
 ### Format Standar Respons Sukses
 ```json
@@ -240,6 +241,12 @@ Kode status HTTP utama: `200 OK`, `201 Created`, `400 Bad Request`, `404 Not Fou
   ]
 }
 ```
+
+---
+
+### 1.7b Riwayat Mutasi Stok Bahan Baku
+- **Endpoint:** `GET /api/v1/ingredients/logs?limit=30` *(memerlukan Bearer Token)*
+- **Deskripsi:** Mengambil riwayat mutasi stok terbaru (`deduction`, `restock`, `adjustment`) lengkap dengan nama bahan, satuan, stok sebelum/sesudah, serta catatan/alasan.
 
 ---
 

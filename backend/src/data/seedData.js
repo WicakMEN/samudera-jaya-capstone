@@ -19,6 +19,39 @@ export const HISTORICAL_OCR_BASELINE = {
   note: "Statistik dihitung dari 17 catatan satu-hari dengan total jelas (dari 20 catatan terbaca OCR); 14 foto tulisan tangan kosong tidak diimputasi paksa."
 };
 
+export const SEED_PROMOS = [
+  {
+    id: 1,
+    title: "Paket Kenyang Mie Ayam + Es Teh",
+    subtitle: "Nikmati porsi lengkap Mie Ayam klasik dengan potongan ayam kecap gurih dan minuman segar!",
+    badge_text: "PAKET HEMAT",
+    promo_type: "bundle",
+    discount_percent: 0,
+    menu_id: 1,
+    banner_color: "crimson",
+    image_url: "",
+    cta_text: "Pesan Sekarang",
+    start_date: "",
+    end_date: "",
+    is_active: true
+  },
+  {
+    id: 2,
+    title: "Rekomendasi Spesial: Mie Bakso Kuah",
+    subtitle: "6 butir bakso daging sapi dalam kuah kaldu gurih hangat yang siap memanjakan selera.",
+    badge_text: "FAVORIT",
+    promo_type: "banner",
+    discount_percent: 0,
+    menu_id: 5,
+    banner_color: "amber",
+    image_url: "",
+    cta_text: "Lihat Menu",
+    start_date: "",
+    end_date: "",
+    is_active: true
+  }
+];
+
 export const SEED_MENUS = [
   {
     id: 1,

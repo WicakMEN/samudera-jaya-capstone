@@ -1,6 +1,21 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import express from "express";
 import cors from "cors";
 import apiRouter from "./routes/api.js";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+export const UPLOADS_DIR = path.resolve(__dirname, "../uploads");
+
+function parseAllowedOrigins() {
+  const raw = process.env.CORS_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173";
+  return raw
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+}
 
 /**
  * Membangun instance Express app tanpa langsung mengikat port HTTP
@@ -8,12 +23,36 @@ import apiRouter from "./routes/api.js";
  */
 export function createApp() {
   const app = express();
+  const allowedOrigins = parseAllowedOrigins();
+
   app.use(
     cors({
-      origin: process.env.CORS_ORIGIN || "http://localhost:5173"
+      origin(origin, callback) {
+        if (!origin || allowedOrigins.includes("*") || allowedOrigins.includes(origin)) {
+          return callback(null, true);
+        }
+        return callback(new Error("Origin tidak diizinkan oleh CORS"));
+      }
     })
   );
-  app.use(express.json());
+
+  // Catat durasi eksekusi setiap request di header X-Response-Time untuk observabilitas performa
+  app.use((_req, res, next) => {
+    const startNs = process.hrtime.bigint();
+    const origWriteHead = res.writeHead.bind(res);
+    res.writeHead = (...args) => {
+      if (!res.headersSent) {
+        const elapsedMs = Number(process.hrtime.bigint() - startNs) / 1e6;
+        res.setHeader("X-Response-Time", `${elapsedMs.toFixed(2)}ms`);
+      }
+      return origWriteHead(...args);
+    };
+    next();
+  });
+
+  fs.mkdirSync(path.join(UPLOADS_DIR, "menus"), { recursive: true });
+  app.use(express.json({ limit: "2mb" }));
+  app.use("/uploads", express.static(UPLOADS_DIR, { maxAge: "1d" }));
   app.use("/api/v1", apiRouter);
   return app;
 }

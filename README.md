@@ -37,8 +37,9 @@ samudera-jaya-capstone/
 │   ├── DATA_DICTIONARY.md                   # Kamus data DB, dataset UMKM, & standar satuan
 │   └── SRS_DAN_DESAIN_SISTEM_A26-CS098.pdf  # Lembar SRS, diagram arsitektur, & ERD
 ├── frontend/                                # Web Katalog Publik & Dashboard (Vite + React + Tailwind)
+│   ├── src/components/                      # Komponen modular catalog/, dashboard/, & ui/
 │   ├── src/pages/                           # CatalogPage.jsx, LoginPage.jsx, DashboardPage.jsx
-│   ├── src/services/api.js                  # Klien Axios ke Backend & AI Service
+│   ├── src/services/api.js                  # Klien Axios (Auth Bearer + Proxy AI + Export Blob)
 │   └── .env.example
 ├── backend/                                 # REST API Utama, DB, & Analitik ROP (Node.js + Express)
 │   ├── analytics/                           # Pipeline Data Wrangling, EDA, Audit Dataset AI, & Notebook
@@ -55,11 +56,12 @@ samudera-jaya-capstone/
 │   │   ├── store.js                         # Data access layer hybrid (PostgreSQL / mockStore)
 │   │   └── mockStore.js                     # Mock store fallback saat DATABASE_URL kosong
 │   ├── src/utils/
+│   │   ├── auth.js                          # Token HMAC-SHA256 & middleware proteksi rute admin
 │   │   └── ropAnalytics.js                  # Kalkulasi ROP berbasis data, tren harian, & ekspor
 │   ├── src/routes/api.js                    # Endpoint /api/v1/* & proxy AI Service
 │   ├── src/app.js                           # Factory Express app (dipakai server & test)
 │   ├── src/server.js
-│   ├── tests/                               # Pengujian otomatis API, stok, & analitik
+│   ├── tests/                               # Pengujian otomatis API, auth, stok, & analitik
 │   └── .env.example
 ├── ai-service/                              # Layanan AI Restock (Python + FastAPI)
 │   ├── app/
@@ -90,6 +92,7 @@ Pastikan **Node.js (v20/v22+)** dan **Python (3.10+)** sudah terpasang. Jangan p
 cd backend
 cp .env.example .env   # Di Windows PowerShell: copy .env.example .env
 npm install
+npm test               # Jalankan unit & integration tests (10/10)
 npm run dev
 ```
 Endpoint aktif di `http://localhost:3000/api/v1/health`.
@@ -101,7 +104,7 @@ cp .env.example .env   # Opsional jika pakai port default
 npm install
 npm run dev
 ```
-- **Web Katalog Publik:** `http://localhost:5173/`
+- **Web Katalog Publik:** `http://localhost:5173/` *(tambahkan `?demo=1` di URL atau set `VITE_BYPASS_STORE_HOURS=true` untuk pengujian pemesanan di luar jam `11:00–20:30 WIB`)*
 - **Login Dashboard Internal:** `http://localhost:5173/login` *(demo lokal: username `admin`, password `samudera2026`)*
 
 ### C. AI Service (`/ai-service` — Port `8000`)
