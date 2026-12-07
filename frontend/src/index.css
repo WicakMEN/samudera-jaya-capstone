@@ -82,6 +82,11 @@
   .ui-sans-only .font-heading {
     font-family: var(--font-sans);
   }
+
+  .font-brand-serif,
+  .ui-sans-only .font-brand-serif {
+    font-family: "Fraunces", Georgia, serif;
+  }
 }
 
 @keyframes fd-slide-in-right {

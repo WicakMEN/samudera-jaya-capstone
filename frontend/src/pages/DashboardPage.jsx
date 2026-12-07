@@ -144,14 +144,24 @@ export default function DashboardPage() {
     setRestockPrefill(prefill ? { ...prefill, nonce: Date.now() } : { nonce: Date.now() });
   };
 
-  const finishTour = useCallback(() => {
+  const markTourSeen = useCallback(() => {
     try {
       localStorage.setItem(TOUR_STORAGE_KEY, "true");
     } catch {
       // Ignore storage errors in restricted browsing modes
     }
-    setTourOpen(false);
   }, []);
+
+  const closeTour = useCallback(() => {
+    markTourSeen();
+    setTourOpen(false);
+  }, [markTourSeen]);
+
+  const completeTour = useCallback(() => {
+    markTourSeen();
+    setTourOpen(false);
+    setActiveTab("kasir");
+  }, [markTourSeen]);
 
   return (
     <div className="ui-sans-only">
@@ -240,7 +250,7 @@ export default function DashboardPage() {
       )}
       {activeTab === "integrasi" && <IntegrationsTab notify={notify} />}
       </DashboardShell>
-      <OnboardingTour open={tourOpen} onClose={finishTour} onComplete={finishTour} onSelectTab={setActiveTab} />
+      <OnboardingTour open={tourOpen} onClose={closeTour} onComplete={completeTour} onSelectTab={setActiveTab} />
     </div>
   );
 }

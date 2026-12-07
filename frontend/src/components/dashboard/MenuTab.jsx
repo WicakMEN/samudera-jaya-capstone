@@ -230,7 +230,7 @@ export default function MenuTab({ menus = [], promos = [], ingredients = [], rec
   return (
     <div className="space-y-5">
       {/* Sub-navigation between Menu Catalog and Promotions / Ads */}
-      <div className="bg-white rounded-xl shadow-fd-sm p-2 inline-flex flex-wrap gap-1.5">
+      <div data-tour="menu-controls" className="bg-white rounded-xl shadow-fd-sm p-2 inline-flex flex-wrap gap-1.5">
         <button
           type="button"
           onClick={() => setSubTab("menus")}

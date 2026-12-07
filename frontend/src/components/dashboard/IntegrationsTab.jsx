@@ -151,7 +151,11 @@ export default function IntegrationsTab({ notify }) {
       </div>
 
       {/* Form Pengaturan Google Auth + SMTP Email Gratis */}
-      <form onSubmit={handleSave} className="bg-white rounded-2xl shadow-fd-sm p-5 space-y-5 border border-[#F0F0F0]">
+      <form
+        data-tour="integrations-form"
+        onSubmit={handleSave}
+        className="bg-white rounded-2xl shadow-fd-sm p-5 space-y-5 border border-[#F0F0F0]"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#F5F5F5]">
           <h3 className="text-base font-bold text-[#171717] flex items-center gap-2">
             <Settings2 className="w-5 h-5 text-[#DC2626]" />

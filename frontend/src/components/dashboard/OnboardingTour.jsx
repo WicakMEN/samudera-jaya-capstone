@@ -1,73 +1,164 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BarChart3, BookOpen, Package, ReceiptText, ShoppingCart, X } from "lucide-react";
+import {
+  BarChart3,
+  BookOpen,
+  Bot,
+  ClipboardPlus,
+  Mail,
+  Package,
+  ReceiptText,
+  ShoppingBag,
+  ShoppingCart,
+  UtensilsCrossed,
+  X
+} from "lucide-react";
 
-export const TOUR_STORAGE_KEY = "sj_dashboard_tour_done_v1";
+export const TOUR_STORAGE_KEY = "sj_dashboard_tour_done_v2";
 
 export const TOUR_STEPS = [
   {
     tab: "kasir",
     target: "nav-all",
+    fallbackTarget: "nav-kasir",
+    section: "Navigasi Utama",
     icon: BookOpen,
     title: "Selamat Datang di Dashboard Samudera Jaya",
-    body: "Dashboard ini membantu mencatat pesanan online dan makan di tempat, memantau stok bahan baku, mencatat belanja pasar, dan melihat laporan penjualan dalam satu tempat.",
-    tip: "Anda dapat memutar ulang panduan ini kapan saja lewat tombol Panduan."
+    body: "Dashboard ini menyatukan enam menu kerja: Kasir & Antrean, Menu & Promo, Inventaris & ROP, Asisten AI Cerdas, Analitik & Laporan, serta Email & Integrasi.",
+    tip: "Anda dapat memutar ulang panduan ini kapan saja lewat tombol Panduan di navigasi."
   },
   {
     tab: "kasir",
-    target: "nav-kasir",
+    target: "cashier-queue",
+    fallbackTarget: "nav-kasir",
+    section: "Kasir & Antrean",
     icon: ShoppingCart,
-    title: "Kelola Antrean WhatsApp & Kasir Offline",
-    body: "Pesanan dari Web Katalog masuk otomatis dengan status Menunggu Konfirmasi. Klik Tandai Selesai setelah sepakat di WhatsApp, atau gunakan panel kanan untuk mencatat pembeli makan di tempat. Stok bahan langsung terpotong otomatis.",
-    tip: "Gunakan filter status untuk memantau pesanan yang belum diproses."
+    title: "Kelola Antrean Katalog & WhatsApp",
+    body: "Pesanan dari Web Katalog (termasuk pre-order dan pengantaran) masuk otomatis dengan status Menunggu Konfirmasi. Gunakan filter status lalu klik Tandai Selesai setelah transaksi beres.",
+    tip: "Setiap pesanan yang selesai otomatis memotong stok bahan baku sesuai resep."
+  },
+  {
+    tab: "kasir",
+    target: "cashier-pos",
+    fallbackTarget: "nav-kasir",
+    section: "Kasir & Antrean",
+    icon: ReceiptText,
+    title: "Catat Transaksi Kasir Offline (Mini-POS)",
+    body: "Gunakan panel ini untuk mencatat pembeli makan di tempat langsung di warung tanpa harus membuka halaman katalog. Pilih menu dan jumlah porsi, lalu simpan transaksi.",
+    tip: "Stok bahan baku juga ikut terpotong otomatis saat transaksi offline disimpan."
+  },
+  {
+    tab: "menu",
+    target: "menu-controls",
+    fallbackTarget: "nav-menu",
+    section: "Menu & Promo",
+    icon: UtensilsCrossed,
+    title: "Atur Daftar Menu, Resep & Banner Promo",
+    body: "Kelola daftar menu, harga, foto, dan takaran resep bahan baku per porsi, serta ekspor katalog ke CSV/PDF. Pindah ke sub-tab Iklan & Promo untuk mengatur banner diskon di katalog.",
+    tip: "Pastikan resep tiap menu terisi agar pemotongan stok saat penjualan tetap akurat."
   },
   {
     tab: "inventaris",
-    target: "nav-inventaris",
+    target: "inventory-stock",
+    fallbackTarget: "nav-inventaris",
+    section: "Inventaris & ROP",
     icon: Package,
     title: "Pantau Stok Bahan & Peringatan ROP",
-    body: "Bahan yang sudah kosong tampil berlabel Habis, sedangkan bahan di bawah batas aman tampil berlabel Stok Tipis. Gunakan tombol Sesuaikan jika stok fisik berbeda, atau pakai form Restock Manual sebagai cadangan.",
-    tip: "Banner merah di atas layar akan selalu mengingatkan bila ada bahan yang perlu dibeli."
+    body: "Bahan yang sudah kosong berlabel Habis, sedangkan bahan di bawah batas aman berlabel Stok Tipis dengan penanda garis batas ROP. Klik Sesuaikan bila stok fisik di dapur berbeda.",
+    tip: "Banner peringatan di bagian atas selalu mengingatkan bahan yang perlu segera dibeli."
+  },
+  {
+    tab: "inventaris",
+    target: "inventory-restock",
+    fallbackTarget: "nav-inventaris",
+    section: "Inventaris & ROP",
+    icon: ClipboardPlus,
+    title: "Input Cepat lewat Restock Manual",
+    body: "Pakai form Restock Manual untuk menambah stok bahan baku secara langsung ketika jumlah belanja sudah pasti, atau sebagai cadangan saat tidak memakai Asisten AI.",
+    tip: "Semua penambahan stok tercatat otomatis di tabel Riwayat Aktivitas Stok."
   },
   {
     tab: "ai-restock",
-    target: "nav-ai-restock",
-    icon: ReceiptText,
-    title: "Catat Belanja Lebih Cepat dengan Asisten AI",
-    body: "Cukup ketik, ucapkan, atau unggah foto nota belanja pasar. Sistem akan membacanya menjadi Kartu Konfirmasi. Selalu periksa dan ubah jika perlu sebelum menekan Ya, Simpan ke Stok.",
-    tip: "Stok di database tidak akan berubah sebelum Anda menekan konfirmasi."
+    target: "ai-workspace",
+    fallbackTarget: "nav-ai-restock",
+    section: "Asisten AI Cerdas",
+    icon: Bot,
+    title: "Catat Belanja & Kelola Warung via Asisten AI",
+    body: "Kirim catatan belanja lewat teks, suara, atau foto nota untuk diubah menjadi Kartu Konfirmasi sebelum disimpan ke stok. Asisten AI juga siap membantu kelola menu, promo, dan laporan.",
+    tip: "Stok database tidak berubah sebelum Anda memeriksa hasil baca dan menekan Simpan."
   },
   {
     tab: "analitik",
-    target: "nav-analitik",
+    target: "analytics-overview",
+    fallbackTarget: "nav-analitik",
+    section: "Analitik & Laporan",
     icon: BarChart3,
-    title: "Pantau Grafik Penjualan & Rekomendasi Belanja",
-    body: "Lihat tren omzet harian, menu terlaris, dan daftar rekomendasi bahan baku yang perlu dibeli. Anda juga bisa langsung menekan Restock Sekarang atau mengunduh rekap penjualan dalam format CSV.",
-    tip: "Selesai! Klik Mulai Bekerja untuk mulai menggunakan dashboard."
+    title: "Pantau Tren Omzet & Ekspor Laporan",
+    body: "Pilih rentang waktu cepat atau tanggal kustom untuk melihat ringkasan omzet, grafik tren penjualan harian, dan daftar menu terlaris, lalu unduh rekap CSV atau PDF.",
+    tip: "Gunakan perbandingan periode untuk melihat menu yang paling laris minggu ini."
+  },
+  {
+    tab: "analitik",
+    target: "analytics-rop",
+    fallbackTarget: "nav-analitik",
+    section: "Analitik & Laporan",
+    icon: ShoppingBag,
+    title: "Cek Rekomendasi Belanja Berbasis ROP",
+    body: "Bagian ini merangkum bahan baku yang sudah mencapai batas ROP beserta estimasi jumlah yang perlu dibeli. Tekan Restock Sekarang untuk langsung membuka form belanja terisi.",
+    tip: "Jika semua stok aman di atas batas ROP, daftar ini akan menampilkan status aman."
+  },
+  {
+    tab: "integrasi",
+    target: "integrations-form",
+    fallbackTarget: "nav-integrasi",
+    section: "Email & Integrasi",
+    icon: Mail,
+    title: "Atur Google Login & Notifikasi Email SMTP",
+    body: "Simpan Client ID Google Login dan konfigurasi Email SMTP untuk pengiriman nota pesanan serta reset sandi otomatis. Anda juga bisa mengirim tes email dan melihat kotak log di bawah.",
+    tip: "Selesai! Klik Mulai Bekerja untuk kembali ke tab Kasir & Antrean."
   }
 ];
 
-function findVisibleTargetRect(targetName) {
+function findVisibleElement(targetName) {
   if (!targetName || typeof document === "undefined") return null;
   const nodes = document.querySelectorAll(`[data-tour="${targetName}"]`);
   for (const el of nodes) {
     const r = el.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) {
-      const pad = 4;
-      return {
-        top: Math.max(4, Math.round(r.top - pad)),
-        left: Math.max(4, Math.round(r.left - pad)),
-        width: Math.round(r.width + pad * 2),
-        height: Math.round(r.height + pad * 2)
-      };
-    }
+    if (r.width > 0 && r.height > 0) return el;
   }
   return null;
+}
+
+function computeClampedRect(el) {
+  if (!el || typeof window === "undefined") return null;
+  const r = el.getBoundingClientRect();
+  if (r.width <= 0 || r.height <= 0) return null;
+  const pad = 6;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const rawTop = r.top - pad;
+  const rawLeft = r.left - pad;
+  const rawRight = r.right + pad;
+  const rawBottom = r.bottom + pad;
+  if (rawBottom <= 12 || rawTop >= vh - 12 || rawRight <= 12 || rawLeft >= vw - 12) {
+    return null;
+  }
+  const top = Math.max(6, Math.round(rawTop));
+  const left = Math.max(6, Math.round(rawLeft));
+  const right = Math.min(vw - 6, Math.round(rawRight));
+  const bottom = Math.min(vh - 6, Math.round(rawBottom));
+  return {
+    top,
+    left,
+    width: Math.max(24, right - left),
+    height: Math.max(24, bottom - top)
+  };
 }
 
 export default function OnboardingTour({ open, onClose, onComplete, onSelectTab }) {
   const [stepIndex, setStepIndex] = useState(0);
   const [spotRect, setSpotRect] = useState(null);
   const dialogRef = useRef(null);
+  const scrolledKeyRef = useRef("");
   const onCloseRef = useRef(onClose);
   const onSelectTabRef = useRef(onSelectTab);
   onCloseRef.current = onClose;
@@ -78,12 +169,37 @@ export default function OnboardingTour({ open, onClose, onComplete, onSelectTab 
       setSpotRect(null);
       return;
     }
-    const target = TOUR_STEPS[stepIndex]?.target;
-    setSpotRect(findVisibleTargetRect(target));
+    const step = TOUR_STEPS[stepIndex];
+    if (!step) return;
+    const primaryEl = findVisibleElement(step.target);
+    const el = primaryEl || findVisibleElement(step.fallbackTarget);
+    const key = `${stepIndex}:${primaryEl ? step.target : step.fallbackTarget}`;
+    if (el && scrolledKeyRef.current !== key) {
+      scrolledKeyRef.current = key;
+      el.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+    }
+    const nextRect = computeClampedRect(el);
+    setSpotRect((prev) => {
+      if (!prev && !nextRect) return prev;
+      if (
+        prev &&
+        nextRect &&
+        prev.top === nextRect.top &&
+        prev.left === nextRect.left &&
+        prev.width === nextRect.width &&
+        prev.height === nextRect.height
+      ) {
+        return prev;
+      }
+      return nextRect;
+    });
   }, [open, stepIndex]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      scrolledKeyRef.current = "";
+      return;
+    }
     setStepIndex(0);
     onSelectTabRef.current?.(TOUR_STEPS[0].tab);
   }, [open]);
@@ -92,12 +208,26 @@ export default function OnboardingTour({ open, onClose, onComplete, onSelectTab 
     if (!open) return undefined;
     onSelectTabRef.current?.(TOUR_STEPS[stepIndex].tab);
     const raf = requestAnimationFrame(measureSpot);
-    const timer = setTimeout(measureSpot, 80);
+    const t1 = setTimeout(measureSpot, 100);
+    const t2 = setTimeout(measureSpot, 300);
+    const t3 = setTimeout(measureSpot, 550);
+
+    let observerRaf = 0;
+    const observer = new MutationObserver(() => {
+      cancelAnimationFrame(observerRaf);
+      observerRaf = requestAnimationFrame(measureSpot);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+
     window.addEventListener("resize", measureSpot);
     window.addEventListener("scroll", measureSpot, true);
     return () => {
       cancelAnimationFrame(raf);
-      clearTimeout(timer);
+      cancelAnimationFrame(observerRaf);
+      clearTimeout(t1);
+      clearTimeout(t2);
+      clearTimeout(t3);
+      observer.disconnect();
       window.removeEventListener("resize", measureSpot);
       window.removeEventListener("scroll", measureSpot, true);
     };
@@ -108,7 +238,21 @@ export default function OnboardingTour({ open, onClose, onComplete, onSelectTab 
     const closeBtn = dialogRef.current?.querySelector("button");
     closeBtn?.focus();
     const onKey = (e) => {
-      if (e.key === "Escape") onCloseRef.current?.();
+      if (e.key === "Escape") {
+        onCloseRef.current?.();
+        return;
+      }
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || document.activeElement?.isContentEditable) {
+        return;
+      }
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        setStepIndex((i) => Math.min(TOUR_STEPS.length - 1, i + 1));
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        setStepIndex((i) => Math.max(0, i - 1));
+      }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -121,6 +265,11 @@ export default function OnboardingTour({ open, onClose, onComplete, onSelectTab 
   const isFirst = stepIndex === 0;
   const isLast = stepIndex === TOUR_STEPS.length - 1;
   const progressPct = Math.round(((stepIndex + 1) / TOUR_STEPS.length) * 100);
+  const isRightSideTarget =
+    typeof window !== "undefined" &&
+    window.innerWidth >= 1024 &&
+    Boolean(spotRect) &&
+    spotRect.left + spotRect.width / 2 > window.innerWidth * 0.52;
 
   return (
     <>
@@ -146,7 +295,11 @@ export default function OnboardingTour({ open, onClose, onComplete, onSelectTab 
         />
       )}
 
-      <div className="fixed inset-0 z-[51] pointer-events-none flex items-center lg:items-end lg:justify-end justify-center p-4 pb-24 lg:p-6">
+      <div
+        className={`fixed inset-0 z-[51] pointer-events-none flex items-end sm:items-center lg:items-end justify-center p-4 pb-24 lg:p-6 ${
+          isRightSideTarget ? "lg:justify-start" : "lg:justify-end"
+        }`}
+      >
         <section
           ref={dialogRef}
           role="dialog"
@@ -163,13 +316,13 @@ export default function OnboardingTour({ open, onClose, onComplete, onSelectTab 
 
           <div className="p-5 sm:p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 min-w-0">
                 <span className="w-11 h-11 rounded-xl bg-[#FEF2F2] text-[#DC2626] flex items-center justify-center shrink-0">
                   <Icon className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />
                 </span>
-                <div>
+                <div className="min-w-0">
                   <p className="text-xs font-semibold text-[#DC2626]">
-                    Langkah {stepIndex + 1} dari {TOUR_STEPS.length}
+                    Langkah {stepIndex + 1} dari {TOUR_STEPS.length} · {step.section}
                   </p>
                   <h2 id="onboarding-title" className="text-lg font-semibold text-[#171717] leading-snug">
                     {step.title}
@@ -192,6 +345,28 @@ export default function OnboardingTour({ open, onClose, onComplete, onSelectTab 
               <span className="font-semibold text-[#171717]">Catatan: </span>
               {step.tip}
             </div>
+
+            <nav aria-label="Pilih langkah panduan" className="flex items-center justify-center gap-1 pt-0.5">
+              {TOUR_STEPS.map((s, idx) => {
+                const active = idx === stepIndex;
+                return (
+                  <button
+                    key={`${s.tab}-${s.target}`}
+                    type="button"
+                    onClick={() => setStepIndex(idx)}
+                    aria-label={`Langkah ${idx + 1}: ${s.title}`}
+                    aria-current={active ? "step" : undefined}
+                    className="h-8 px-1 flex items-center justify-center rounded-md focus-visible:outline-2"
+                  >
+                    <span
+                      className={`block h-2 rounded-full motion-safe:transition-all motion-safe:duration-200 ${
+                        active ? "w-6 bg-[#DC2626]" : "w-2 bg-[#D4D4D4] hover:bg-[#737373]"
+                      }`}
+                    />
+                  </button>
+                );
+              })}
+            </nav>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <button

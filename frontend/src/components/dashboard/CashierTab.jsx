@@ -217,7 +217,11 @@ export default function CashierTab({
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-      <section aria-labelledby="queue-title" className="xl:col-span-7 bg-white rounded-xl shadow-fd-sm p-5 space-y-4">
+      <section
+        data-tour="cashier-queue"
+        aria-labelledby="queue-title"
+        className="xl:col-span-7 bg-white rounded-xl shadow-fd-sm p-5 space-y-4"
+      >
         <h2 id="queue-title" className="text-lg font-semibold">
           Antrean pesanan WhatsApp dan riwayat
         </h2>
@@ -463,7 +467,11 @@ export default function CashierTab({
         )}
       </section>
 
-      <section aria-labelledby="pos-title" className="xl:col-span-5 bg-white rounded-xl shadow-fd-sm p-5 space-y-4 xl:sticky xl:top-8">
+      <section
+        data-tour="cashier-pos"
+        aria-labelledby="pos-title"
+        className="xl:col-span-5 bg-white rounded-xl shadow-fd-sm p-5 space-y-4 xl:sticky xl:top-8"
+      >
         <div>
           <h2 id="pos-title" className="text-lg font-semibold">
             Catat transaksi di tempat
