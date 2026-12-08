@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, Clock, MapPin, ReceiptText, SearchX, ShoppingBag, Tag } from "lucide-react";
+import { AlertCircle, Clock, ReceiptText, SearchX, ShoppingBag, Tag } from "lucide-react";
 import {
   fetchMenus,
   fetchPromos,
@@ -25,7 +25,7 @@ import CatalogFilterSidebar, {
 import MenuCard from "../components/catalog/MenuCard";
 import CartDrawer from "../components/catalog/CartDrawer";
 import AccountAuthModal from "../components/auth/AccountAuthModal";
-import StoreLocationMap, {
+import {
   DEFAULT_STORE_LOCATION,
   estimateDeliveryFromCoords
 } from "../components/catalog/StoreLocationMap";
@@ -721,36 +721,6 @@ export default function CatalogPage() {
           )}
           </section>
         </div>
-
-        <section id="lokasi-warung" aria-label="Lokasi Warung dan Cek GPS" className="mt-8 bg-white rounded-2xl shadow-fd-sm p-5 space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <h2 className="text-lg font-semibold flex items-center gap-2 text-[#171717]">
-                <MapPin className="w-5 h-5 text-[#DC2626]" aria-hidden="true" />
-                Lokasi {storeLocation.name}
-              </h2>
-              <p className="text-xs sm:text-sm text-[#525252] mt-0.5">
-                {storeLocation.address} • Buka {storeLocation.open_time} - {storeLocation.close_time} WIB
-              </p>
-            </div>
-            <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#DCFCE7] text-[#166534] text-xs font-semibold">
-              Cek GPS &amp; Pesan Tanpa Akun
-            </span>
-          </div>
-
-          <StoreLocationMap
-            store={storeLocation}
-            buyerLocation={buyerLocation}
-            onSelectBuyerLocation={(loc) => {
-              setBuyerLocation(loc);
-              if (errors.deliveryLocation) setErrors((prev) => ({ ...prev, deliveryLocation: "" }));
-            }}
-            onAddressResolved={(addr) => {
-              if (addr && !deliveryAddress) setDeliveryAddress(addr);
-            }}
-            heightClass="h-60 sm:h-72"
-          />
-        </section>
       </main>
 
       {showCartBar && !cartOpen && (
@@ -798,6 +768,7 @@ export default function CatalogPage() {
         onTabChange={setDrawerTab}
         storeStatus={storeStatus}
         storeLocation={storeLocation}
+        googleMapsUrl={storeProfile.mapsHref}
         cartItems={cartItems}
         onChangeQty={changeQty}
         onRemove={removeItem}
@@ -911,6 +882,15 @@ export default function CatalogPage() {
         onClose={() => setStoreInfoOpen(false)}
         storeStatus={storeStatus}
         storeProfile={storeProfile}
+        storeLocation={storeLocation}
+        buyerLocation={buyerLocation}
+        onSelectBuyerLocation={(loc) => {
+          setBuyerLocation(loc);
+          if (errors.deliveryLocation) setErrors((prev) => ({ ...prev, deliveryLocation: "" }));
+        }}
+        onAddressResolved={(addr) => {
+          if (addr && !deliveryAddress) setDeliveryAddress(addr);
+        }}
       />
     </div>
   );

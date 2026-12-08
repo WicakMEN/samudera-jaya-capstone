@@ -70,6 +70,7 @@ export default function CartDrawer({
   onTabChange,
   storeStatus,
   storeLocation = DEFAULT_STORE_LOCATION,
+  googleMapsUrl = "",
   cartItems,
   onChangeQty,
   onRemove,
@@ -551,6 +552,7 @@ export default function CartDrawer({
                         onAddressResolved={(addr) => {
                           if (addr) onDeliveryAddress?.(addr);
                         }}
+                        googleMapsUrl={googleMapsUrl}
                         heightClass="h-44"
                       />
                       <FormField

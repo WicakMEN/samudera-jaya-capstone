@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { Compass, ExternalLink, Loader2, MapPin, Navigation } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { formatRupiah } from "../../utils/format";
 
 export const DEFAULT_STORE_LOCATION = {
@@ -68,7 +68,8 @@ export default function StoreLocationMap({
   onSelectBuyerLocation = null,
   interactive = true,
   heightClass = "h-56",
-  onAddressResolved = null
+  onAddressResolved = null,
+  googleMapsUrl = ""
 }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
@@ -80,6 +81,7 @@ export default function StoreLocationMap({
   const [gpsError, setGpsError] = useState("");
 
   const activeStore = store || DEFAULT_STORE_LOCATION;
+  const mapsUrl = googleMapsUrl || activeStore.google_maps_url;
   const quote = buyerLocation
     ? estimateDeliveryFromCoords(buyerLocation.lat, buyerLocation.lng, activeStore)
     : null;
@@ -101,7 +103,7 @@ export default function StoreLocationMap({
 
     const storeIcon = L.divIcon({
       className: "sj-store-pin",
-      html: `<div style="background:#DC2626;color:#fff;padding:4px 10px;border-radius:9999px;font-size:11px;font-weight:700;white-space:nowrap;border:2px solid #fff;box-shadow:0 4px 10px rgba(0,0,0,0.28);transform:translate(-50%,-100%);">🍜 Bakso Samudera Jaya</div>`,
+      html: `<div style="width:max-content;display:inline-flex;align-items:center;background:#DC2626;color:#fff;padding:4px 10px;border-radius:9999px;font-size:11px;font-weight:700;line-height:1.2;white-space:nowrap;border:2px solid #fff;box-shadow:0 4px 10px rgba(0,0,0,0.28);transform:translate(-50%,-100%);">Bakso Samudera Jaya</div>`,
       iconSize: [0, 0],
       iconAnchor: [0, 0]
     });
@@ -126,9 +128,12 @@ export default function StoreLocationMap({
     }
 
     mapRef.current = map;
-    setTimeout(() => map.invalidateSize(), 180);
+    const t1 = setTimeout(() => map.invalidateSize(), 180);
+    const t2 = setTimeout(() => map.invalidateSize(), 360);
 
     return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
       map.remove();
       mapRef.current = null;
       storeMarkerRef.current = null;
@@ -153,7 +158,7 @@ export default function StoreLocationMap({
     if (buyerLocation && Number.isFinite(buyerLocation.lat) && Number.isFinite(buyerLocation.lng)) {
       const buyerIcon = L.divIcon({
         className: "sj-buyer-pin",
-        html: `<div style="background:#2563EB;color:#fff;padding:4px 9px;border-radius:9999px;font-size:11px;font-weight:700;white-space:nowrap;border:2px solid #fff;box-shadow:0 4px 10px rgba(37,99,235,0.35);transform:translate(-50%,-100%);">📍 Lokasi Pembeli</div>`,
+        html: `<div style="width:max-content;display:inline-flex;align-items:center;background:#2563EB;color:#fff;padding:4px 10px;border-radius:9999px;font-size:11px;font-weight:700;line-height:1.2;white-space:nowrap;border:2px solid #fff;box-shadow:0 4px 10px rgba(37,99,235,0.35);transform:translate(-50%,-100%);">Lokasi Pembeli</div>`,
         iconSize: [0, 0],
         iconAnchor: [0, 0]
       });
@@ -217,7 +222,7 @@ export default function StoreLocationMap({
         setLocating(false);
         setGpsError(
           err?.code === 1
-            ? "Izin lokasi GPS ditolak browser. Anda tetap bisa klik/geser pin langsung pada peta tanpa akun."
+            ? "Izin lokasi GPS ditolak browser. Anda tetap bisa klik atau seret pin langsung pada peta."
             : "Lokasi GPS belum terdeteksi. Klik titik rumah Anda langsung di peta."
         );
       },
@@ -232,75 +237,63 @@ export default function StoreLocationMap({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
+        <a
+          href={mapsUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="min-h-[40px] px-4 rounded-full bg-[#DC2626] text-white text-xs font-semibold hover:bg-[#B91C1C] inline-flex items-center gap-1.5"
+        >
+          <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          Google Maps Warung
+        </a>
+
         {onSelectBuyerLocation && (
           <button
             type="button"
             onClick={handleCheckGps}
             disabled={locating}
-            className="min-h-[38px] px-3.5 rounded-full bg-[#2563EB] text-white text-xs font-semibold hover:bg-[#1D4ED8] disabled:opacity-60 inline-flex items-center gap-1.5"
+            className="min-h-[40px] px-3.5 rounded-xl border border-[#E5E5E5] bg-white text-xs font-medium text-[#171717] hover:bg-[#F5F5F5] disabled:opacity-60 inline-flex items-center"
           >
-            {locating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Compass className="w-3.5 h-3.5" />}
-            {locating ? "Mendeteksi GPS..." : buyerLocation ? "Perbarui GPS Saya" : "Cek GPS Saya (Tanpa Akun)"}
+            {locating ? "Mendeteksi GPS..." : buyerLocation ? "Perbarui GPS Saya" : "Cek GPS Saya"}
           </button>
         )}
 
         <a
-          href={activeStore.google_maps_url}
+          href={
+            buyerLocation
+              ? `https://www.google.com/maps/dir/?api=1&origin=${buyerLocation.lat},${buyerLocation.lng}&destination=${activeStore.lat},${activeStore.lng}`
+              : activeStore.directions_url
+          }
           target="_blank"
           rel="noopener noreferrer"
-          className="min-h-[38px] px-3.5 rounded-full border border-[#E5E5E5] bg-white text-xs font-semibold text-[#171717] hover:bg-[#F5F5F5] inline-flex items-center gap-1.5"
+          className="min-h-[40px] px-3.5 rounded-xl border border-[#E5E5E5] bg-white text-xs font-medium text-[#171717] hover:bg-[#F5F5F5] inline-flex items-center"
         >
-          <MapPin className="w-3.5 h-3.5 text-[#DC2626]" />
-          Google Maps Warung
-          <ExternalLink className="w-3 h-3 text-[#737373]" />
+          {buyerLocation ? "Rute Saya ke Warung" : "Petunjuk Arah"}
         </a>
-
-        {buyerLocation ? (
-          <a
-            href={`https://www.google.com/maps/dir/?api=1&origin=${buyerLocation.lat},${buyerLocation.lng}&destination=${activeStore.lat},${activeStore.lng}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="min-h-[38px] px-3.5 rounded-full border border-[#BFDBFE] bg-[#EFF6FF] text-xs font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] inline-flex items-center gap-1.5"
-          >
-            <Navigation className="w-3.5 h-3.5" />
-            Rute Saya -&gt; Warung
-          </a>
-        ) : (
-          <a
-            href={activeStore.directions_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="min-h-[38px] px-3.5 rounded-full border border-[#E5E5E5] bg-white text-xs font-medium text-[#525252] hover:bg-[#F5F5F5] inline-flex items-center gap-1.5"
-          >
-            <Navigation className="w-3.5 h-3.5" />
-            Petunjuk Arah
-          </a>
-        )}
       </div>
 
       {quote && (
-        <div
-          className={`rounded-xl px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2 ${
-            quote.within_radius
-              ? "bg-[#EFF6FF] border border-[#BFDBFE] text-[#1E40AF]"
-              : "bg-[#FEF3C7] border border-[#F59E0B]/40 text-[#92400E]"
-          }`}
-        >
-          <span>
-            Jarak Anda ke warung: <strong>{quote.distance_km} km</strong> • Estimasi ongkir antar:{" "}
-            <strong>{quote.delivery_fee === 0 ? "Gratis (<= 2 km)" : formatRupiah(quote.delivery_fee)}</strong>
-          </span>
-          {!quote.within_radius && (
-            <span className="font-semibold">
-              Di luar {activeStore.max_recommended_radius_km} km (bisa pilih Ambil Sendiri Terjadwal)
+        <div className="pt-0.5 text-xs text-[#525252] flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <p>
+            Jarak ke warung{" "}
+            <span className="font-semibold text-[#171717]">{quote.distance_km} km</span>
+            <span className="mx-1.5 text-[#D4D4D4]" aria-hidden="true">·</span>
+            Estimasi ongkir{" "}
+            <span className="font-semibold text-[#171717]">
+              {quote.delivery_fee === 0 ? "Gratis (<= 2 km)" : formatRupiah(quote.delivery_fee)}
             </span>
+          </p>
+          {!quote.within_radius && (
+            <p className="font-medium text-[#B45309]">
+              Di luar {activeStore.max_recommended_radius_km} km (tersedia Ambil Sendiri Terjadwal)
+            </p>
           )}
         </div>
       )}
 
       {interactive && onSelectBuyerLocation && (
-        <p className="text-[11px] text-[#737373]">
-          Tips: Klik titik mana saja pada peta (atau seret pin biru) untuk menentukan lokasi pembeli tanpa login/akun.
+        <p className="text-xs text-[#737373]">
+          Tips: Klik titik mana saja pada peta (atau seret pin biru) untuk menentukan lokasi Anda.
         </p>
       )}
 
