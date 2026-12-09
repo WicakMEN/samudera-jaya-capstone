@@ -37,6 +37,7 @@ from app.ocr_service import (
 from app.runtime_store import (
     append_ai_log,
     clear_ai_logs,
+    clear_chat_pending_draft,
     clear_chat_session,
     get_ai_logs,
     get_ai_settings,
@@ -481,6 +482,22 @@ def delete_chat_session_state(session_id: str):
     return {
         "success": True,
         "message": "Riwayat dan memori chat berhasil direset",
+        "data": session,
+    }
+
+
+@app.delete("/api/v1/ai/chat/{session_id}/draft")
+def delete_chat_pending_draft_state(session_id: str):
+    session = clear_chat_pending_draft(session_id)
+    append_ai_log(
+        action="chat",
+        status="success",
+        intent="clear_draft",
+        summary=f"Draf pending sesi '{session_id}' dikosongkan.",
+    )
+    return {
+        "success": True,
+        "message": "Draf tertunda berhasil dikosongkan",
         "data": session,
     }
 

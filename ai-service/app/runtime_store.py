@@ -239,3 +239,16 @@ def clear_chat_session(session_id: str = "default") -> Dict[str, Any]:
     sid = (session_id or "default").strip()[:64] or "default"
     fresh = {"session_id": sid, "messages": [], "pending_items": [], "updated_at": _now_iso()}
     return save_chat_session(sid, fresh)
+
+
+def clear_chat_pending_draft(session_id: str = "default") -> Dict[str, Any]:
+    sid = (session_id or "default").strip()[:64] or "default"
+    existing = get_chat_session(sid)
+    updated = {
+        "session_id": sid,
+        "messages": list(existing.get("messages") or []),
+        "pending_items": [],
+        "pending_action": None,
+        "updated_at": _now_iso(),
+    }
+    return save_chat_session(sid, updated)

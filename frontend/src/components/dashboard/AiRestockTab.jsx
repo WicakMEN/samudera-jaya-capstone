@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import {
   clearAiChatSession,
+  clearAiPendingDraft,
   clearAiLogs,
   downloadReport,
   fetchAiChatSession,
@@ -1644,6 +1645,7 @@ export default function AiRestockTab({
                     setDraft([]);
                     setDraftWarnings([]);
                     setSaveError("");
+                    clearAiPendingDraft(CHAT_SESSION_ID).catch(() => {});
                   }}
                   className="min-h-[46px] px-4 rounded-xl border border-[#E5E5E5] text-sm font-semibold text-[#525252] hover:bg-[#F5F5F5]"
                 >

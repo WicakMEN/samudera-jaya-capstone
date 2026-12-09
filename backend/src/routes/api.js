@@ -1773,6 +1773,11 @@ router.delete("/ai/chat/:sessionId", requireAdminAuth, async (req, res) => {
   return forwardAiRequest(res, `/api/v1/ai/chat/${sid}`, { method: "DELETE" }, 10000);
 });
 
+router.delete("/ai/chat/:sessionId/draft", requireAdminAuth, async (req, res) => {
+  const sid = encodeURIComponent(req.params.sessionId || "default");
+  return forwardAiRequest(res, `/api/v1/ai/chat/${sid}/draft`, { method: "DELETE" }, 10000);
+});
+
 router.get("/ai/logs", requireAdminAuth, async (req, res) => {
   const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 50));
   return forwardAiRequest(res, `/api/v1/ai/logs?limit=${limit}`, { method: "GET" }, 10000);

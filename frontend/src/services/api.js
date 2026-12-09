@@ -422,6 +422,11 @@ export const clearAiChatSession = async (sessionId = "default") => {
   return res.data.data;
 };
 
+export const clearAiPendingDraft = async (sessionId = "default") => {
+  const res = await aiClient.delete(`/chat/${encodeURIComponent(sessionId)}/draft`);
+  return res.data.data;
+};
+
 export const fetchAiLogs = async (limit = 50) => {
   const res = await aiClient.get("/logs", { params: { limit } });
   return res.data.data?.logs || [];

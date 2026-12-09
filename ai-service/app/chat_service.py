@@ -6,11 +6,23 @@
 - Guardrails ketat menolak input di luar konteks operasional kuliner/inventaris UMKM
 """
 
+import asyncio
 import json
 import os
 import re
 import time
 from typing import Any, Dict, List, Optional
+
+_SESSION_LOCKS: Dict[str, asyncio.Lock] = {}
+
+
+def _get_session_lock(session_id: str) -> asyncio.Lock:
+    sid = (session_id or "default").strip()[:64] or "default"
+    lock = _SESSION_LOCKS.get(sid)
+    if lock is None:
+        lock = asyncio.Lock()
+        _SESSION_LOCKS[sid] = lock
+    return lock
 
 import httpx
 
@@ -172,6 +184,33 @@ _EXPORT_VERB_RE = re.compile(
     re.IGNORECASE,
 )
 _EXPORT_FORMAT_RE = re.compile(r"\b(?:pdf|csv|excel|dokumen|file|laporan)\b", re.IGNORECASE)
+_CORRECTION_RE = re.compile(
+    r"\b(?:eh\s+bukan|bukan|ralat|koreksi|salah|keliru|maksud(?:nya|ku)?|maksut(?:nya)?|"
+    r"harusnya|seharusnya|sebenarnya|sebenernya|ternyata|ganti(?:\s+jadi)?|ubah(?:\s+jadi)?|jadinya)\b",
+    re.IGNORECASE,
+)
+_NEGATED_QTY_RE = re.compile(
+    r"\b(?:bukan|jangan|tidaknya?|bkn)\s+(?P<qty>\d+(?:[.,]\d+)?)\b",
+    re.IGNORECASE,
+)
+_FOLLOWUP_CHAT_FILLERS = _NON_INGREDIENT_TOKENS | {
+    "eh", "bukan", "bkn", "ralat", "koreksi", "salah", "keliru", "maaf", "sorry", "sori",
+    "maksudnya", "maksutnya", "maksudku", "mksdnya", "harusnya", "seharusnya", "sebenarnya",
+    "sebenernya", "benernya", "ternyata", "ganti", "ubah", "jadinya", "jadi", "tapi",
+    "melainkan", "cuma", "cuman", "hanya", "doang", "aja", "kok", "sih", "nih", "tuh",
+    "lah", "deh", "kan", "dong", "bro", "bos", "sis", "cok", "cuk", "anjir", "wkwk",
+    "jumlah", "jumlahnya", "angka", "angkanya", "sebanyak", "kira",
+}
+
+
+def _format_qty_display(val: Any) -> str:
+    try:
+        num = float(val or 0)
+    except (TypeError, ValueError):
+        return str(val or 0)
+    if num.is_integer():
+        return str(int(num))
+    return str(round(num, 2))
 
 _CULINARY_CUES = {
     "tepung", "terigu", "bawang", "cabai", "cabe", "minyak", "garam", "gula", "merica", "lada",
@@ -240,32 +279,43 @@ def _resolve_contextual_followup_restock(
     clean_msg: str,
     history: List[Dict[str, Any]],
     store_ctx: Dict[str, Any],
+    pending_items: Optional[List[Dict[str, Any]]] = None,
 ) -> Optional[Dict[str, Any]]:
     prepared = _normalize_fractions(clean_msg or "")
     matches = list(_STANDALONE_QTY_UNIT_RE.finditer(prepared))
     if not matches:
         return None
 
-    # Cek kata-kata di luar pola angka(+satuan); hanya aktif jika seluruh kata lain adalah filler/kata kerja percakapan
+    # Cek kata-kata di luar pola angka(+satuan); izinkan filler percakapan dan kata koreksi ("eh bukan", "ralat", dll.)
     chars = list(prepared)
     for m in matches:
         for idx in range(m.start(), m.end()):
             chars[idx] = " "
     leftover = "".join(chars)
     leftover_tokens = [tok.lower() for tok in re.findall(r"[a-zA-ZÀ-ÿ]+", leftover)]
-    if any(tok not in _NON_INGREDIENT_TOKENS for tok in leftover_tokens):
+    if any(tok not in _FOLLOWUP_CHAT_FILLERS for tok in leftover_tokens):
         return None
 
-    first_match = matches[0]
+    is_correction = bool(_CORRECTION_RE.search(prepared))
+    negated_spans = [(nm.start("qty"), nm.end("qty")) for nm in _NEGATED_QTY_RE.finditer(prepared)]
+    chosen_match = matches[-1] if is_correction and len(matches) > 1 else matches[0]
+    if is_correction and len(matches) > 1:
+        non_negated = [
+            m for m in matches
+            if not any(m.start("qty") >= ns and m.end("qty") <= ne for ns, ne in negated_spans)
+        ]
+        if non_negated:
+            chosen_match = non_negated[-1]
+
     try:
-        qty_val = float(first_match.group("qty").replace(",", "."))
+        qty_val = float(chosen_match.group("qty").replace(",", "."))
     except ValueError:
         return None
     if qty_val <= 0:
         return None
-    raw_unit = (first_match.group("unit") or "").strip().lower()
+    raw_unit = (chosen_match.group("unit") or "").strip().lower()
 
-    # Bangun kamus bahan yang dikenal toko
+    # Bangun kamus bahan yang dikenal toko + pending_items aktif
     known_units: Dict[str, str] = {
         canonical: meta["standard_unit"] for canonical, meta in INGREDIENT_CATALOG.items()
     }
@@ -273,18 +323,38 @@ def _resolve_contextual_followup_restock(
         name = str(ing.get("name") or "").strip()
         if name:
             known_units[name] = str(ing.get("unit") or known_units.get(name) or "pcs").strip()
+    for pend in pending_items or []:
+        pname = str(pend.get("matched_ingredient_name") or "").strip()
+        if pname:
+            known_units[pname] = str(pend.get("normalized_unit") or known_units.get(pname) or "pcs").strip()
     sorted_names = sorted(known_units.keys(), key=len, reverse=True)
 
-    # Cari bahan yang paling baru dibahas dalam riwayat chat
     candidates: List[str] = []
-    for msg in reversed(history[-8:]):
-        txt = str(msg.get("text") or "").lower()
-        found_in_msg = [
-            name for name in sorted_names if re.search(rf"\b{re.escape(name.lower())}\b", txt)
+    # Saat user mengoreksi ("eh bukan...", "ralat..."), prioritaskan item draf pending yang sedang aktif
+    if is_correction and pending_items:
+        pend_names = [
+            str(p.get("matched_ingredient_name") or "").strip()
+            for p in reversed(pending_items)
+            if p.get("matched_ingredient_name")
         ]
-        if found_in_msg:
-            candidates = list(dict.fromkeys(found_in_msg))
-            break
+        compat_pend = [
+            n for n in dict.fromkeys(pend_names) if _units_compatible(raw_unit, known_units.get(n, ""))
+        ]
+        if compat_pend:
+            candidates = [compat_pend[0]]
+        elif pend_names:
+            candidates = [pend_names[0]]
+
+    # Jika belum ada di pending atau bukan koreksi draf, cari bahan paling baru dibahas di riwayat chat
+    if not candidates:
+        for msg in reversed(history[-8:]):
+            txt = str(msg.get("text") or "").lower()
+            found_in_msg = [
+                name for name in sorted_names if re.search(rf"\b{re.escape(name.lower())}\b", txt)
+            ]
+            if found_in_msg:
+                candidates = list(dict.fromkeys(found_in_msg))
+                break
 
     # Jika belum disebut di riwayat chat, lihat rekomendasi stok tipis tunggal yang kompatibel
     if not candidates and leftover_tokens:
@@ -314,7 +384,13 @@ def _resolve_contextual_followup_restock(
             raw_unit=eff_unit,
             confidence=0.92,
         )
-        return {"kind": "resolved", "item": item, "warnings": warns, "target_name": target_name}
+        return {
+            "kind": "resolved",
+            "item": item,
+            "warnings": warns,
+            "target_name": target_name,
+            "is_correction": is_correction,
+        }
 
     # Jika konteks menyebut beberapa bahan atau belum ada konteks jelas, minta klarifikasi ramah (bukan 'Udah Beli')
     if history or leftover_tokens:
@@ -939,6 +1015,7 @@ def _merge_pending_items(
     existing: List[Dict[str, Any]],
     incoming: List[Dict[str, Any]],
     replace: bool = False,
+    replace_matching: bool = False,
 ) -> List[Dict[str, Any]]:
     if replace:
         return list(incoming)
@@ -961,12 +1038,17 @@ def _merge_pending_items(
             None,
         )
         if matched:
-            matched["quantity"] = round(float(matched.get("quantity", 0)) + float(item.get("quantity", 0)), 4)
-            matched["normalized_quantity"] = round(
-                float(matched.get("normalized_quantity", 0)) + float(item.get("normalized_quantity", 0)),
-                4,
-            )
-            matched["confidence"] = max(float(matched.get("confidence", 0.9)), float(item.get("confidence", 0.9)))
+            if replace_matching:
+                matched["quantity"] = round(float(item.get("quantity", 0)), 4)
+                matched["normalized_quantity"] = round(float(item.get("normalized_quantity", 0)), 4)
+                matched["confidence"] = max(float(matched.get("confidence", 0.9)), float(item.get("confidence", 0.9)))
+            else:
+                matched["quantity"] = round(float(matched.get("quantity", 0)) + float(item.get("quantity", 0)), 4)
+                matched["normalized_quantity"] = round(
+                    float(matched.get("normalized_quantity", 0)) + float(item.get("normalized_quantity", 0)),
+                    4,
+                )
+                matched["confidence"] = max(float(matched.get("confidence", 0.9)), float(item.get("confidence", 0.9)))
         else:
             merged.append(dict(item))
     return merged
@@ -1175,6 +1257,23 @@ def _finalize_turn(
 
 
 async def process_chat_turn(
+    session_id: str,
+    message: str,
+    inventory_context: Dict[str, Any],
+    image_bytes: bytes = b"",
+    image_mime: str = "image/jpeg",
+) -> Dict[str, Any]:
+    async with _get_session_lock(session_id):
+        return await _process_chat_turn_locked(
+            session_id=session_id,
+            message=message,
+            inventory_context=inventory_context,
+            image_bytes=image_bytes,
+            image_mime=image_mime,
+        )
+
+
+async def _process_chat_turn_locked(
     session_id: str,
     message: str,
     inventory_context: Dict[str, Any],
@@ -1612,14 +1711,21 @@ async def process_chat_turn(
     # 6. Jalur Ekstraksi Restock Bahan Baku (Teks / Suara)
     local_items, local_warns = extract_restock_with_warnings(clean_msg)
     is_idea_request = bool(_BUSINESS_IDEA_RE.search(clean_msg))
+    is_correction_msg = bool(_CORRECTION_RE.search(clean_msg))
     is_inv_or_store_query = bool(_INVENTORY_QUERY_RE.search(clean_msg) or _STORE_ANALYTICS_OR_MENU_QUERY_RE.search(clean_msg) or is_idea_request) and len(local_items) == 0
 
     if not local_items and not is_inv_or_store_query and not is_idea_request:
-        ctx_followup = _resolve_contextual_followup_restock(clean_msg, history, store_ctx)
+        ctx_followup = _resolve_contextual_followup_restock(
+            clean_msg,
+            history,
+            store_ctx,
+            pending_items=pending_items,
+        )
         if ctx_followup:
             if ctx_followup["kind"] == "resolved":
                 local_items = [ctx_followup["item"]]
                 local_warns = list(ctx_followup.get("warnings") or [])
+                is_correction_msg = is_correction_msg or bool(ctx_followup.get("is_correction"))
             elif ctx_followup["kind"] == "clarification":
                 q_disp = int(ctx_followup["qty"]) if float(ctx_followup["qty"]).is_integer() else ctx_followup["qty"]
                 u_disp = ctx_followup["unit"]
@@ -1645,7 +1751,11 @@ async def process_chat_turn(
                 )
 
     if local_items and not is_inv_or_store_query:
-        merged_items = _merge_pending_items(pending_items, local_items)
+        merged_items = _merge_pending_items(
+            pending_items,
+            local_items,
+            replace_matching=is_correction_msg,
+        )
         ok, intent, err_msg, g_warns = validate_restock_request(clean_msg, merged_items, source="text")
         if not ok:
             elapsed = (time.perf_counter() - t0) * 1000
@@ -1655,7 +1765,10 @@ async def process_chat_turn(
                 "error": {"code": "OUT_OF_CONTEXT_OR_INVALID", "message": err_msg, "details": {"is_valid_context": False, "intent": intent}},
             }
 
-        names = ", ".join(f"{i['matched_ingredient_name']} (+{i['normalized_quantity']} {i['normalized_unit']})" for i in merged_items)
+        names = ", ".join(
+            f"{i['matched_ingredient_name']} (+{_format_qty_display(i['normalized_quantity'])} {i['normalized_unit']})"
+            for i in merged_items
+        )
         pending_lower = {str(i.get("matched_ingredient_name", "")).lower() for i in merged_items}
         remaining_low = [r for r in store_ctx["recommendations"] if str(r.get("name", "")).lower() not in pending_lower]
         reminder_txt = ""
@@ -1666,7 +1779,8 @@ async def process_chat_turn(
             )
             reminder_txt = f"\n\n💡 Pengingat stok: {top_rem} masih tipis (<= ROP). Mau sekalian ditambahkan?"
 
-        reply = f"Siap! Saya catat ke daftar konfirmasi ({len(merged_items)} item): {names}.{reminder_txt}"
+        lead = "Siap, sudah saya perbarui daftar konfirmasi" if is_correction_msg else "Siap! Saya catat ke daftar konfirmasi"
+        reply = f"{lead} ({len(merged_items)} item): {names}.{reminder_txt}"
         return _finalize_turn(
             session_id=session_id,
             user_display=clean_msg,
@@ -1706,8 +1820,13 @@ async def process_chat_turn(
             qty = float(raw_item.get("quantity") or 0)
             if qty <= 0:
                 continue
+            raw_item_name = str(raw_item.get("raw_name") or "").strip()
+            if not raw_item_name and pending_items:
+                raw_item_name = str(pending_items[-1].get("matched_ingredient_name") or "").strip()
+            if not raw_item_name:
+                continue
             n_item, i_warns = normalize_item(
-                raw_name=str(raw_item.get("raw_name") or ""),
+                raw_name=raw_item_name,
                 raw_qty=qty,
                 raw_unit=str(raw_item.get("unit") or "pcs"),
                 confidence=float(raw_item.get("confidence", 0.9)),
@@ -1715,7 +1834,12 @@ async def process_chat_turn(
             norm_llm_items.append(n_item)
             warns.extend(i_warns)
 
-        merged_items = _merge_pending_items(pending_items, norm_llm_items, replace=bool(llm_res.get("replace_pending")))
+        merged_items = _merge_pending_items(
+            pending_items,
+            norm_llm_items,
+            replace=bool(llm_res.get("replace_pending")),
+            replace_matching=is_correction_msg,
+        )
         intent = str(llm_res.get("intent") or ("restock_inventaris" if norm_llm_items else "inventory_assistant"))
         needs_clarification = bool(llm_res.get("needs_clarification", False))
         reply = str(llm_res.get("reply") or "").strip() or "Baik, ada lagi yang bisa dibantu?"
@@ -1898,6 +2022,27 @@ async def process_chat_turn(
 
     model = load_intent_model()
     predicted = str(model.predict([clean_msg])[0]) if model is not None else "out_of_scope"
+    if predicted != "out_of_scope":
+        last_name = str(pending_items[-1].get("matched_ingredient_name") or "").strip() if pending_items else ""
+        hint = f" (misal '{last_name} 33 pcs')" if last_name else " (misal 'beli mie basah 5 kg' atau 'ubah harga Mie Ayam jadi 12000')"
+        return _finalize_turn(
+            session_id=session_id,
+            user_display=clean_msg,
+            reply=f"Saya menangkap pesan Anda masih terkait operasional toko, namun bahan/aksi dan jumlahnya belum jelas. Coba tulis lebih spesifik ya{hint}.",
+            intent="clarification_needed",
+            model_used="custom_nlp_v2",
+            pending_items=pending_items,
+            pending_action=pending_action,
+            action_card=None,
+            warnings=[],
+            low_stock_reminders=store_ctx["recommendations"],
+            needs_clarification=True,
+            raw_extracted_text=clean_msg,
+            history=history,
+            started_at=t0,
+            action_type="chat",
+        )
+
     elapsed = (time.perf_counter() - t0) * 1000
     append_ai_log("chat", "guardrail_blocked", clean_msg, predicted, "custom_nlp_v2", elapsed, 0, "Tidak terdeteksi konteks operasional.")
     return {

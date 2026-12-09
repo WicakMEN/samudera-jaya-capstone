@@ -851,6 +851,51 @@ def test_contextual_followup_and_no_udah_beli():
         assert d_amb["items"] == []
         assert "Udah Beli" not in d_amb["reply"]
 
+        # Koreksi follow-up natural: "eh bukan tadi beli 33", "bukan 33 tapi 45", dan Kosongkan draft
+        sid3 = "pytest-followup-correction"
+        client.delete(f"/api/v1/ai/chat/{sid3}")
+        t_init = client.post(
+            "/api/v1/ai/chat",
+            json={"session_id": sid3, "message": "Cek stok menipis", "inventory_context": ctx},
+        )
+        assert t_init.status_code == 200
+        t_first = client.post(
+            "/api/v1/ai/chat",
+            json={"session_id": sid3, "message": "udah beli 50 pieces tadi", "inventory_context": ctx},
+        )
+        assert t_first.status_code == 200
+        assert t_first.json()["data"]["items"][0]["normalized_quantity"] == 50
+
+        t_corr = client.post(
+            "/api/v1/ai/chat",
+            json={"session_id": sid3, "message": "eh bukan tadi beli 33", "inventory_context": ctx},
+        )
+        assert t_corr.status_code == 200, t_corr.text
+        d_corr = t_corr.json()["data"]
+        assert len(d_corr["items"]) == 1
+        assert d_corr["items"][0]["matched_ingredient_name"] == "Kemasan Bowl"
+        assert d_corr["items"][0]["normalized_quantity"] == 33
+
+        t_corr2 = client.post(
+            "/api/v1/ai/chat",
+            json={"session_id": sid3, "message": "bukan 33 tapi 45", "inventory_context": ctx},
+        )
+        assert t_corr2.status_code == 200, t_corr2.text
+        assert t_corr2.json()["data"]["items"][0]["normalized_quantity"] == 45
+
+        r_clear_draft = client.delete(f"/api/v1/ai/chat/{sid3}/draft")
+        assert r_clear_draft.status_code == 200
+        assert r_clear_draft.json()["data"]["pending_items"] == []
+        assert len(r_clear_draft.json()["data"]["messages"]) >= 2
+
+        t_after_clear = client.post(
+            "/api/v1/ai/chat",
+            json={"session_id": sid3, "message": "udah beli tadi 30", "inventory_context": ctx},
+        )
+        assert t_after_clear.status_code == 200, t_after_clear.text
+        assert t_after_clear.json()["data"]["items"][0]["matched_ingredient_name"] == "Kemasan Bowl"
+        assert t_after_clear.json()["data"]["items"][0]["normalized_quantity"] == 30
+
 
 if __name__ == "__main__":
     test_health_check()
