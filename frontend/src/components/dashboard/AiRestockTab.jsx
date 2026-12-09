@@ -1056,6 +1056,7 @@ export default function AiRestockTab({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left: Conversational AI Chatbot */}
         <section
+          data-tour="ai-workspace"
           aria-labelledby="ai-chat-title"
           className="xl:col-span-7 bg-white rounded-xl shadow-fd-sm flex flex-col overflow-hidden border border-[#F0F0F0]"
         >

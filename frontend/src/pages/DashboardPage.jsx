@@ -16,6 +16,7 @@ import MenuTab from "../components/dashboard/MenuTab";
 import InventoryTab from "../components/dashboard/InventoryTab";
 import AiRestockTab from "../components/dashboard/AiRestockTab";
 import IntegrationsTab from "../components/dashboard/IntegrationsTab";
+import OnboardingTour, { TOUR_STORAGE_KEY } from "../components/dashboard/OnboardingTour";
 
 const AnalyticsTab = lazy(() => import("../components/dashboard/AnalyticsTab"));
 
@@ -36,6 +37,13 @@ export default function DashboardPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [banner, setBanner] = useState(null);
   const [restockPrefill, setRestockPrefill] = useState(null);
+  const [tourOpen, setTourOpen] = useState(() => {
+    try {
+      return localStorage.getItem(TOUR_STORAGE_KEY) !== "true";
+    } catch {
+      return false;
+    }
+  });
   const refreshSeqRef = useRef(0);
   const analyticsSeqRef = useRef(0);
 
@@ -136,21 +144,42 @@ export default function DashboardPage() {
     setRestockPrefill(prefill ? { ...prefill, nonce: Date.now() } : { nonce: Date.now() });
   };
 
+  const markTourSeen = useCallback(() => {
+    try {
+      localStorage.setItem(TOUR_STORAGE_KEY, "true");
+    } catch {
+      // Ignore storage errors in restricted browsing modes
+    }
+  }, []);
+
+  const closeTour = useCallback(() => {
+    markTourSeen();
+    setTourOpen(false);
+  }, [markTourSeen]);
+
+  const completeTour = useCallback(() => {
+    markTourSeen();
+    setTourOpen(false);
+    setActiveTab("kasir");
+  }, [markTourSeen]);
+
   return (
-    <DashboardShell
-      activeTab={activeTab}
-      onChangeTab={setActiveTab}
-      counts={counts}
-      lowStockAlerts={lowStockAlerts}
-      banner={banner}
-      onDismissBanner={() => setBanner(null)}
-      onRefresh={() => refreshAll()}
-      refreshing={refreshing}
-      onLogout={() => {
-        logoutAdmin();
-        navigate("/login", { replace: true });
-      }}
-    >
+    <div className="ui-sans-only">
+      <DashboardShell
+        activeTab={activeTab}
+        onChangeTab={setActiveTab}
+        counts={counts}
+        lowStockAlerts={lowStockAlerts}
+        banner={banner}
+        onDismissBanner={() => setBanner(null)}
+        onRefresh={() => refreshAll()}
+        refreshing={refreshing}
+        onOpenGuide={() => setTourOpen(true)}
+        onLogout={() => {
+          logoutAdmin();
+          navigate("/login", { replace: true });
+        }}
+      >
       {activeTab === "kasir" && (
         <CashierTab
           menus={menus}
@@ -220,6 +249,8 @@ export default function DashboardPage() {
         </Suspense>
       )}
       {activeTab === "integrasi" && <IntegrationsTab notify={notify} />}
-    </DashboardShell>
+      </DashboardShell>
+      <OnboardingTour open={tourOpen} onClose={closeTour} onComplete={completeTour} onSelectTab={setActiveTab} />
+    </div>
   );
 }

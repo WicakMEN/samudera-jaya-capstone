@@ -104,7 +104,7 @@ export default function AnalyticsTab({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div data-tour="analytics-overview" className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold">Analitik penjualan dan rekomendasi stok</h2>
           <p className="text-sm text-[#525252]">
@@ -330,7 +330,11 @@ export default function AnalyticsTab({
       )}
 
       {!loading && analytics && (
-        <section aria-labelledby="rec-title" className="bg-white rounded-xl shadow-fd-sm p-5 space-y-3">
+        <section
+          data-tour="analytics-rop"
+          aria-labelledby="rec-title"
+          className="bg-white rounded-xl shadow-fd-sm p-5 space-y-3"
+        >
           <div>
             <h3 id="rec-title" className="text-base font-semibold">
               Bahan apa yang perlu dibeli berikutnya?

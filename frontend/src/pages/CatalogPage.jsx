@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, Clock, MapPin, ReceiptText, SearchX, ShoppingBag, Sparkles, Tag } from "lucide-react";
+import { AlertCircle, Clock, ReceiptText, SearchX, ShoppingBag, Tag } from "lucide-react";
 import {
   fetchMenus,
   fetchPromos,
@@ -13,8 +13,10 @@ import {
   fetchMyOrders,
   logoutAccount
 } from "../services/api";
-import { formatRupiah, getStoreStatus, resolveMediaUrl } from "../utils/format";
+import { formatRupiah, getStoreProfile, getStoreStatus, resolveMediaUrl } from "../utils/format";
 import CatalogHeader from "../components/catalog/CatalogHeader";
+import CatalogHero from "../components/catalog/CatalogHero";
+import StoreInfoModal from "../components/catalog/StoreInfoModal";
 import CatalogFilterSidebar, {
   EMPTY_FILTERS,
   PRICE_RANGES,
@@ -23,7 +25,7 @@ import CatalogFilterSidebar, {
 import MenuCard from "../components/catalog/MenuCard";
 import CartDrawer from "../components/catalog/CartDrawer";
 import AccountAuthModal from "../components/auth/AccountAuthModal";
-import StoreLocationMap, {
+import {
   DEFAULT_STORE_LOCATION,
   estimateDeliveryFromCoords
 } from "../components/catalog/StoreLocationMap";
@@ -87,6 +89,8 @@ export default function CatalogPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [storeStatus, setStoreStatus] = useState(() => getStoreStatus());
+  const storeProfile = useMemo(() => getStoreProfile(), []);
+  const [storeInfoOpen, setStoreInfoOpen] = useState(false);
 
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState(EMPTY_FILTERS);
@@ -520,11 +524,11 @@ export default function CatalogPage() {
       <CatalogHeader
         search={search}
         onSearch={setSearch}
-        storeStatus={storeStatus}
         cartCount={cartCount}
         receiptCount={orderHistory.length}
         authUser={authUser}
         onOpenAccount={() => setAccountOpen(true)}
+        onOpenStoreInfo={() => setStoreInfoOpen(true)}
         onOpenCart={() => {
           setDrawerTab(cartCount > 0 || orderHistory.length === 0 ? "cart" : "receipts");
           setCartOpen(true);
@@ -546,103 +550,110 @@ export default function CatalogPage() {
         onToggleAvailable={() => setFilters((f) => ({ ...f, onlyAvailable: !f.onlyAvailable }))}
       />
 
-      <main className="max-w-6xl mx-auto px-4 pt-5 pb-28 lg:pt-8 lg:pb-12 lg:grid lg:grid-cols-[260px_1fr] lg:gap-8">
-        <CatalogFilterSidebar
-          categories={categories}
-          filters={filters}
-          onChange={setFilters}
-          className="hidden lg:block self-start sticky top-24"
+      <main className="max-w-6xl mx-auto px-4 pt-5 pb-28 lg:pt-8 lg:pb-12">
+        <CatalogHero
+          storeStatus={storeStatus}
+          storeProfile={storeProfile}
+          onOpenStoreInfo={() => setStoreInfoOpen(true)}
         />
 
-        <section aria-labelledby="menu-heading">
-          {!storeStatus.isOpen && (
-            <div
-              role="status"
-              className="mb-4 rounded-xl bg-[#FEF3C7] border border-[#F59E0B]/40 text-[#92400E] p-4 flex items-start gap-3"
-            >
-              <Clock className="w-5 h-5 mt-0.5 shrink-0" aria-hidden="true" />
-              <div className="text-sm">
-                <p className="font-semibold">Warung sedang tutup ({storeStatus.scheduleText})</p>
-                <p className="mt-0.5">
-                  Anda tetap bisa memesan <strong>Pre-Order Ambil Nanti (Pilih Hari/Jam)</strong> atau <strong>Diantar</strong> dengan pembayaran lunas di muka. Jam buka langsung pukul {storeStatus.openTime} WIB.
-                </p>
-              </div>
-            </div>
-          )}
+        <div className="lg:grid lg:grid-cols-[260px_1fr] lg:gap-8">
+          <CatalogFilterSidebar
+            categories={categories}
+            filters={filters}
+            onChange={setFilters}
+            className="hidden lg:block self-start sticky top-24"
+          />
 
-          {promos.length > 0 && (
-            <section aria-label="Promo dan Iklan Spesial" className="mb-6 space-y-2.5">
-              <div className="flex items-center gap-2 text-sm font-semibold text-[#B91C1C]">
-                <Sparkles className="w-4 h-4" aria-hidden="true" />
-                <span>Promo &amp; Penawaran Spesial</span>
+          <section id="daftar-menu" aria-labelledby="menu-heading" className="scroll-mt-24">
+            {!storeStatus.isOpen && (
+              <div
+                role="status"
+                className="mb-4 rounded-xl bg-[#FEF3C7] border border-[#F59E0B]/40 text-[#92400E] p-4 flex items-start gap-3"
+              >
+                <Clock className="w-5 h-5 mt-0.5 shrink-0" aria-hidden="true" />
+                <div className="text-sm">
+                  <p className="font-semibold">Warung sedang tutup ({storeStatus.scheduleText})</p>
+                  <p className="mt-0.5">
+                    Anda tetap bisa memesan <strong>Pre-Order Ambil Nanti (Pilih Hari/Jam)</strong> atau <strong>Diantar</strong> dengan pembayaran lunas di muka. Jam buka langsung pukul {storeStatus.openTime} WIB.
+                  </p>
+                </div>
               </div>
-              <div className={`grid gap-3 ${promos.length > 1 ? "sm:grid-cols-2" : "grid-cols-1"}`}>
-                {promos.map((p) => {
-                  const themeCls =
-                    p.banner_color === "amber"
-                      ? "bg-gradient-to-br from-[#F59E0B] to-[#B45309] text-white"
-                      : p.banner_color === "emerald"
-                        ? "bg-gradient-to-br from-[#10B981] to-[#047857] text-white"
-                        : p.banner_color === "dark"
-                          ? "bg-gradient-to-br from-[#262626] to-[#171717] text-white"
-                          : "bg-gradient-to-br from-[#DC2626] to-[#991B1B] text-white";
-                  const targetMenu = p.menu_id ? menus.find((m) => Number(m.id) === Number(p.menu_id)) : null;
-                  const imgUrl = resolveMediaUrl(p.image_url);
-                  return (
-                    <div
-                      key={p.id}
-                      className={`rounded-2xl p-4 sm:p-5 shadow-fd-sm relative overflow-hidden flex items-center gap-4 ${themeCls}`}
-                    >
-                      {imgUrl && (
-                        <img
-                          src={imgUrl}
-                          alt={p.title}
-                          className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl object-cover shrink-0 bg-white/10 border border-white/20"
-                        />
-                      )}
-                      <div className="min-w-0 flex-1 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur-xs text-[11px] font-bold tracking-wide uppercase">
-                            <Tag className="w-3 h-3" aria-hidden="true" />
-                            {p.badge_text || "PROMO"}
-                          </span>
-                          {Number(p.discount_percent) > 0 && (
-                            <span className="inline-flex px-2 py-0.5 rounded-full bg-white text-[#B91C1C] text-[11px] font-extrabold">
-                              HEMAT {p.discount_percent}%
+            )}
+
+            {promos.length > 0 && (
+              <section aria-label="Promo dan Iklan Spesial" className="mb-6 space-y-2.5">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#B91C1C]">
+                  <Tag className="w-4 h-4" aria-hidden="true" />
+                  <span>Promo &amp; Penawaran Spesial</span>
+                </div>
+                <div className={`grid gap-3 ${promos.length > 1 ? "sm:grid-cols-2" : "grid-cols-1"}`}>
+                  {promos.map((p) => {
+                    const themeCls =
+                      p.banner_color === "amber"
+                        ? "bg-gradient-to-br from-[#F59E0B] to-[#B45309] text-white"
+                        : p.banner_color === "emerald"
+                          ? "bg-gradient-to-br from-[#10B981] to-[#047857] text-white"
+                          : p.banner_color === "dark"
+                            ? "bg-gradient-to-br from-[#262626] to-[#171717] text-white"
+                            : "bg-gradient-to-br from-[#DC2626] to-[#991B1B] text-white";
+                    const targetMenu = p.menu_id ? menus.find((m) => Number(m.id) === Number(p.menu_id)) : null;
+                    const imgUrl = resolveMediaUrl(p.image_url);
+                    return (
+                      <div
+                        key={p.id}
+                        className={`rounded-2xl p-4 sm:p-5 shadow-fd-sm relative overflow-hidden flex items-center gap-4 ${themeCls}`}
+                      >
+                        {imgUrl && (
+                          <img
+                            src={imgUrl}
+                            alt={p.title}
+                            className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl object-cover shrink-0 bg-white/10 border border-white/20"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur-xs text-[11px] font-bold tracking-wide uppercase">
+                              <Tag className="w-3 h-3" aria-hidden="true" />
+                              {p.badge_text || "PROMO"}
                             </span>
+                            {Number(p.discount_percent) > 0 && (
+                              <span className="inline-flex px-2 py-0.5 rounded-full bg-white text-[#B91C1C] text-[11px] font-extrabold">
+                                HEMAT {p.discount_percent}%
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="font-bold text-base sm:text-lg leading-snug">{p.title}</h3>
+                          {p.subtitle && <p className="text-xs sm:text-sm text-white/90 line-clamp-2">{p.subtitle}</p>}
+                          {targetMenu && (
+                            <button
+                              type="button"
+                              disabled={!targetMenu.is_available}
+                              onClick={() => {
+                                if (targetMenu.is_available) {
+                                  changeQty(targetMenu, 1);
+                                  setSearch(targetMenu.name);
+                                }
+                              }}
+                              className="mt-1 inline-flex min-h-[34px] px-3.5 rounded-full bg-white text-[#171717] text-xs font-bold hover:bg-white/90 disabled:opacity-60"
+                            >
+                              {!targetMenu.is_available
+                                ? "Stok Habis"
+                                : `${p.cta_text || "Pesan Sekarang"} • ${formatRupiah(targetMenu.price)}`}
+                            </button>
                           )}
                         </div>
-                        <h2 className="font-bold text-base sm:text-lg leading-snug">{p.title}</h2>
-                        {p.subtitle && <p className="text-xs sm:text-sm text-white/90 line-clamp-2">{p.subtitle}</p>}
-                        {targetMenu && (
-                          <button
-                            type="button"
-                            disabled={!targetMenu.is_available}
-                            onClick={() => {
-                              if (targetMenu.is_available) {
-                                changeQty(targetMenu, 1);
-                                setSearch(targetMenu.name);
-                              }
-                            }}
-                            className="mt-1 inline-flex min-h-[34px] px-3.5 rounded-full bg-white text-[#171717] text-xs font-bold hover:bg-white/90 disabled:opacity-60"
-                          >
-                            {!targetMenu.is_available
-                              ? "Stok Habis"
-                              : `${p.cta_text || "Pesan Sekarang"} • ${formatRupiah(targetMenu.price)}`}
-                          </button>
-                        )}
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
-          <div className="flex items-end justify-between mb-4">
-            <h1 id="menu-heading" className="text-[22px] leading-7 font-semibold">
-              Menu Samudera Jaya
-            </h1>
+            <div className="flex items-end justify-between mb-4">
+              <h2 id="menu-heading" className="text-[22px] leading-7 font-semibold">
+                Daftar Menu
+              </h2>
             {!loading && !loadError && (
               <p className="text-sm text-[#525252]" aria-live="polite">
                 {visibleMenus.length} menu
@@ -708,37 +719,8 @@ export default function CatalogPage() {
               ))}
             </div>
           )}
-
-          <section id="lokasi-warung" aria-label="Lokasi Warung dan Cek GPS" className="mt-8 bg-white rounded-2xl shadow-fd-sm p-5 space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h2 className="text-lg font-semibold flex items-center gap-2 text-[#171717]">
-                  <MapPin className="w-5 h-5 text-[#DC2626]" aria-hidden="true" />
-                  Lokasi {storeLocation.name}
-                </h2>
-                <p className="text-xs sm:text-sm text-[#525252] mt-0.5">
-                  {storeLocation.address} • Buka {storeLocation.open_time} - {storeLocation.close_time} WIB
-                </p>
-              </div>
-              <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#DCFCE7] text-[#166534] text-xs font-semibold">
-                Cek GPS &amp; Pesan Tanpa Akun
-              </span>
-            </div>
-
-            <StoreLocationMap
-              store={storeLocation}
-              buyerLocation={buyerLocation}
-              onSelectBuyerLocation={(loc) => {
-                setBuyerLocation(loc);
-                if (errors.deliveryLocation) setErrors((prev) => ({ ...prev, deliveryLocation: "" }));
-              }}
-              onAddressResolved={(addr) => {
-                if (addr && !deliveryAddress) setDeliveryAddress(addr);
-              }}
-              heightClass="h-60 sm:h-72"
-            />
           </section>
-        </section>
+        </div>
       </main>
 
       {showCartBar && !cartOpen && (
@@ -786,6 +768,7 @@ export default function CatalogPage() {
         onTabChange={setDrawerTab}
         storeStatus={storeStatus}
         storeLocation={storeLocation}
+        googleMapsUrl={storeProfile.mapsHref}
         cartItems={cartItems}
         onChangeQty={changeQty}
         onRemove={removeItem}
@@ -891,6 +874,22 @@ export default function CatalogPage() {
         onLogout={() => {
           logoutAccount();
           setAuthUser(null);
+        }}
+      />
+
+      <StoreInfoModal
+        open={storeInfoOpen}
+        onClose={() => setStoreInfoOpen(false)}
+        storeStatus={storeStatus}
+        storeProfile={storeProfile}
+        storeLocation={storeLocation}
+        buyerLocation={buyerLocation}
+        onSelectBuyerLocation={(loc) => {
+          setBuyerLocation(loc);
+          if (errors.deliveryLocation) setErrors((prev) => ({ ...prev, deliveryLocation: "" }));
+        }}
+        onAddressResolved={(addr) => {
+          if (addr && !deliveryAddress) setDeliveryAddress(addr);
         }}
       />
     </div>

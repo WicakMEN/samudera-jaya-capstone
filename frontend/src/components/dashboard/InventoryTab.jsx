@@ -114,7 +114,11 @@ export default function InventoryTab({ ingredients, stockLogs = [], loading, not
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-      <section aria-labelledby="stock-title" className="xl:col-span-7 bg-white rounded-xl shadow-fd-sm p-5 space-y-4">
+      <section
+        data-tour="inventory-stock"
+        aria-labelledby="stock-title"
+        className="xl:col-span-7 bg-white rounded-xl shadow-fd-sm p-5 space-y-4"
+      >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 id="stock-title" className="text-lg font-semibold">
@@ -237,7 +241,11 @@ export default function InventoryTab({ ingredients, stockLogs = [], loading, not
         )}
       </section>
 
-      <section aria-labelledby="restock-title" className="xl:col-span-5 bg-white rounded-xl shadow-fd-sm p-5 space-y-4 xl:sticky xl:top-8">
+      <section
+        data-tour="inventory-restock"
+        aria-labelledby="restock-title"
+        className="xl:col-span-5 bg-white rounded-xl shadow-fd-sm p-5 space-y-4 xl:sticky xl:top-8"
+      >
         <div>
           <h2 id="restock-title" className="text-lg font-semibold">
             Restock manual

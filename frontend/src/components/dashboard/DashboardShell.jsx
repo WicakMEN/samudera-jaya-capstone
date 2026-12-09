@@ -15,6 +15,7 @@ import {
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
+  BookOpen,
   X
 } from "lucide-react";
 import BrandWordmark from "../ui/BrandWordmark";
@@ -61,6 +62,7 @@ export default function DashboardShell({
   onDismissBanner,
   onRefresh,
   refreshing,
+  onOpenGuide,
   onLogout,
   children
 }) {
@@ -101,50 +103,65 @@ export default function DashboardShell({
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 space-y-5">
-          {NAV_GROUPS.map((group) => (
-            <div key={group.label}>
-              {!collapsed && <p className="px-3 mb-1 text-xs font-medium text-[#525252]">{group.label}</p>}
-              <ul className="space-y-1">
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeTab === item.id;
-                  const count = countFor(item);
-                  return (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        onClick={() => onChangeTab(item.id)}
-                        aria-current={active ? "page" : undefined}
-                        aria-label={collapsed ? item.label : undefined}
-                        title={collapsed ? item.label : undefined}
-                        className={`relative w-full min-h-[44px] rounded-xl flex items-center gap-3 text-sm ${
-                          collapsed ? "justify-center" : "px-3"
-                        } ${
-                          active
-                            ? "bg-[#FEF2F2] text-[#B91C1C] font-semibold"
-                            : "text-[#171717] hover:bg-[#F5F5F5] active:bg-[#E5E5E5]"
-                        }`}
-                      >
-                        {active && (
-                          <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[#DC2626]" aria-hidden="true" />
-                        )}
-                        <Icon className="w-5 h-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                        {!collapsed && <span className="flex-1 text-left">{item.label}</span>}
-                        {!collapsed && <Badge count={count} tone={item.tone} />}
-                        {collapsed && count > 0 && (
-                          <span className="absolute top-1 right-2 w-2.5 h-2.5 rounded-full bg-[#B91C1C]" aria-hidden="true" />
-                        )}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
+        <nav className="flex-1 overflow-y-auto px-3">
+          <div data-tour="nav-all" className="space-y-5 rounded-xl py-1">
+            {NAV_GROUPS.map((group) => (
+              <div key={group.label}>
+                {!collapsed && <p className="px-3 mb-1 text-xs font-medium text-[#525252]">{group.label}</p>}
+                <ul className="space-y-1">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const active = activeTab === item.id;
+                    const count = countFor(item);
+                    return (
+                      <li key={item.id}>
+                        <button
+                          type="button"
+                          data-tour={`nav-${item.id}`}
+                          onClick={() => onChangeTab(item.id)}
+                          aria-current={active ? "page" : undefined}
+                          aria-label={collapsed ? item.label : undefined}
+                          title={collapsed ? item.label : undefined}
+                          className={`relative w-full min-h-[44px] rounded-xl flex items-center gap-3 text-sm ${
+                            collapsed ? "justify-center" : "px-3"
+                          } ${
+                            active
+                              ? "bg-[#FEF2F2] text-[#B91C1C] font-semibold"
+                              : "text-[#171717] hover:bg-[#F5F5F5] active:bg-[#E5E5E5]"
+                          }`}
+                        >
+                          {active && (
+                            <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[#DC2626]" aria-hidden="true" />
+                          )}
+                          <Icon className="w-5 h-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                          {!collapsed && <span className="flex-1 text-left">{item.label}</span>}
+                          {!collapsed && <Badge count={count} tone={item.tone} />}
+                          {collapsed && count > 0 && (
+                            <span className="absolute top-1 right-2 w-2.5 h-2.5 rounded-full bg-[#B91C1C]" aria-hidden="true" />
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
         </nav>
 
         <div className="p-3 border-t border-[#F5F5F5] space-y-1">
+          <button
+            type="button"
+            onClick={onOpenGuide}
+            aria-label={collapsed ? "Buka panduan penggunaan" : undefined}
+            title={collapsed ? "Panduan" : undefined}
+            className={`w-full min-h-[44px] rounded-xl flex items-center gap-3 text-sm text-[#171717] hover:bg-[#F5F5F5] ${
+              collapsed ? "justify-center" : "px-3"
+            }`}
+          >
+            <BookOpen className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />
+            {!collapsed && "Panduan"}
+          </button>
           <button
             type="button"
             onClick={onRefresh}
@@ -188,6 +205,14 @@ export default function DashboardShell({
         <header className="lg:hidden sticky top-0 z-30 bg-white shadow-fd-sm px-4 py-2.5 flex items-center justify-between gap-2">
           <BrandWordmark subtitle="Dashboard" size="sm" />
           <div className="flex items-center">
+            <button
+              type="button"
+              onClick={onOpenGuide}
+              aria-label="Buka panduan penggunaan"
+              className="w-11 h-11 rounded-xl flex items-center justify-center hover:bg-[#F5F5F5]"
+            >
+              <BookOpen className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
             <button
               type="button"
               onClick={onRefresh}
@@ -278,15 +303,16 @@ export default function DashboardShell({
         aria-label="Navigasi dashboard"
         className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#E5E5E5] shadow-fd-lg pb-[env(safe-area-inset-bottom)]"
       >
-        <ul className="grid grid-cols-4">
+        <ul data-tour="nav-all" className="flex overflow-x-auto no-scrollbar">
           {NAV_GROUPS.flatMap((g) => g.items).map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             const count = countFor(item);
             return (
-              <li key={item.id}>
+              <li key={item.id} className="flex-1 min-w-[60px]">
                 <button
                   type="button"
+                  data-tour={`nav-${item.id}`}
                   onClick={() => onChangeTab(item.id)}
                   aria-current={active ? "page" : undefined}
                   aria-label={count ? `${item.label}, ${count} perlu perhatian` : item.label}
