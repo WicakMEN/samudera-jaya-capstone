@@ -1172,9 +1172,12 @@ def test_sunda_dataset_and_notebook_integrity():
     assert len(code_cells) >= 7
 
     full_source = "\n".join("".join(c.get("source") or []) for c in cells)
+    code_source = "\n".join("".join(c.get("source") or []) for c in code_cells)
     for token in (
         "indobenchmark/indobart-v2",
-        "IndoNLGTokenizer",
+        "IndoBARTSentencePieceTokenizer",
+        "sentencepiece.bpe.model",
+        "hf_hub_download",
         "MBartForConditionalGeneration",
         "IndoNLP/nusax/main/datasets/mt",
         "sundanese",
@@ -1184,6 +1187,9 @@ def test_sunda_dataset_and_notebook_integrity():
         "sacrebleu",
     ):
         assert token in full_source, f"Token wajib tidak ditemukan di notebook: {token}"
+    assert "from indobenchmark import" not in code_source
+    assert "pip install -q sentencepiece" in code_source
+    assert "indobenchmark-toolkit" not in code_source.split("pip install", 1)[-1].splitlines()[0]
 
     for c in code_cells:
         py_lines = [ln for ln in "".join(c.get("source") or []).splitlines() if not ln.lstrip().startswith(("!", "%"))]
