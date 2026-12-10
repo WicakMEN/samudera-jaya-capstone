@@ -52,6 +52,7 @@ from app.speech_service import (
     STTUpstreamError,
     transcribe_audio,
 )
+from app.sunda_service import get_indobart_api_url, maybe_translate_sunda
 
 load_dotenv()
 
@@ -131,6 +132,7 @@ def health_check():
             "gemini_model": settings.get("gemini_model", ""),
             "has_gemini_key": settings.get("has_gemini_key", False),
             "has_groq_key": settings.get("has_groq_key", False),
+            "has_indobart_url": bool(get_indobart_api_url()),
             "supported_ingredients_count": len(get_known_ingredients_summary()),
         },
     }
@@ -284,6 +286,11 @@ async def _restock_parse_core(request: Request):
         except Exception:
             body = {}
         raw_text = str((body or {}).get("text") or "").strip()
+        if raw_text:
+            sunda_res = await maybe_translate_sunda(raw_text)
+            if sunda_res["translated"]:
+                raw_text = sunda_res["text"]
+                model_used = f"{model_used}+{sunda_res['provider']}"
         validation_text = raw_text
         extracted_items, extraction_warnings = extract_restock_with_warnings(raw_text)
 

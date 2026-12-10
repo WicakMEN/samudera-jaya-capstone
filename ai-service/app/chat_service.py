@@ -54,6 +54,7 @@ from app.runtime_store import (
     get_chat_session,
     save_chat_session,
 )
+from app.sunda_service import maybe_translate_sunda
 from app.web_search_service import search_web_references
 
 CHAT_RESPONSE_SCHEMA: Dict[str, Any] = {
@@ -1550,6 +1551,12 @@ async def _process_chat_turn_locked(
                 "details": {"is_valid_context": False},
             },
         }
+
+    # 0. Normalisasi Bahasa Sunda -> Indonesia via checkpoint IndoBART opsional (sebelum guardrails & ekstraksi)
+    if clean_msg:
+        sunda_res = await maybe_translate_sunda(clean_msg)
+        if sunda_res["translated"]:
+            clean_msg = sunda_res["text"]
 
     # 1. Guardrails pola terlarang / di luar konteks
     if clean_msg and has_non_restock_pattern(clean_msg, allow_offline_sale=True):

@@ -63,18 +63,23 @@ samudera-jaya-capstone/
 │   ├── src/server.js
 │   ├── tests/                               # Pengujian otomatis API, auth, stok, & analitik
 │   └── .env.example
-├── ai-service/                              # Layanan AI Restock (Python + FastAPI)
+├── ai-service/                              # Layanan AI Restock & Chatbot Operasional (Python + FastAPI)
 │   ├── app/
-│   │   ├── main.py                          # Server FastAPI (/api/v1/ai/health & /restock-parse)
-│   │   ├── nlp_extractor.py                 # Ekstraktor entitas bahan baku & normalisasi satuan
+│   │   ├── main.py                          # Server FastAPI (/api/v1/ai/health, /restock-parse, /chat)
+│   │   ├── chat_service.py                  # Chatbot multi-turn (restock, transaksi kasir offline, menu, promo, laporan)
+│   │   ├── nlp_extractor.py                 # Ekstraktor entitas, sanitasi kata benda, & normalisasi satuan
 │   │   ├── guardrails.py                    # Validasi domain & kuantitas (tolak 422)
-│   │   └── ocr_service.py                   # Hook Gemini Vision API untuk OCR nota belanja
+│   │   ├── ocr_service.py                   # Hook Gemini Vision API & fallback Groq untuk OCR/ekstraksi
+│   │   └── sunda_service.py                 # Bridge HTTP opsional ke checkpoint IndoBART Sunda -> Indonesia
 │   ├── data/
-│   │   └── restock_intent_dataset.csv       # Dataset awal klasifikasi intent (restock vs out_of_scope)
+│   │   ├── restock_intent_dataset.csv       # Dataset awal klasifikasi intent (restock vs out_of_scope)
+│   │   └── sunda_umkm_parallel.csv          # Dataset paralel Sunda -> Indonesia UMKM Samudera Jaya (120 baris)
+│   ├── hf-space-indobart/                   # Kit Docker deployment model IndoBART ke Hugging Face Spaces
 │   ├── models/                              # Artefak model (*.pkl, *.pt di-ignore Git)
 │   │   └── model_comparison.json            # Rekap metrik perbandingan model
 │   ├── notebooks/
-│   │   └── train_and_compare.py             # Script training & perbandingan 3 model NLP
+│   │   ├── train_and_compare.py             # Script training & perbandingan 3 model NLP
+│   │   └── finetune_indobart_sunda.ipynb    # Notebook Google Colab fine-tuning IndoBART-v2 (Sunda -> Indonesia)
 │   ├── requirements.txt
 │   └── .env.example
 ├── .gitignore
@@ -140,9 +145,22 @@ Hasil pelatihan menggunakan `ai-service/notebooks/train_and_compare.py` (`ai-ser
 | TF-IDF + MultinomialNB | 0.7714 | 0.6800 | 1.0000 | 0.8095 | 0.8505 |
 
 - **Alasan Pemilihan & Keterbatasan:** `TF-IDF (Word+Char Sublinear) + LinearSVC (Tuned)` dipilih karena ringan untuk *inference* FastAPI, mempertahankan *recall* `1.0000` pada kelas `restock_inventaris`, dan meningkatkan *CV-5 Macro F1* sebesar `+0.0303` (`0.8927` → `0.9230`) dibanding konfigurasi *baseline*. Beberapa *hard negative* berbasis teks (seperti belanja non-kuliner atau pertanyaan resep yang menyebut kata bahan baku) ditangani tambahan oleh lapisan *defense-in-depth* (`NON_RESTOCK_PATTERNS`) di `ai-service/app/guardrails.py`.
-- **Ekstraktor NLP & OCR Nota Belanja:**
-  - `ai-service/app/nlp_extractor.py`: Mendukung 13 bahan baku kanonis, ekstraksi dua arah urutan kata (`<bahan> <qty> <satuan>` & `<qty> <satuan> <bahan>`), pecahan bahasa Indonesia (*setengah*, *seperempat*, *dua setengah*), normalisasi satuan standar (`kg`→`gram`, `liter`→`ml`, `porsi` mie→`150 gram`, `rak` telur→`30 butir`), dan penyaringan angka harga (`Rp`, `rb`, `k`).
+- **Ekstraktor NLP, Chatbot Operasional, & OCR Nota Belanja:**
+  - `ai-service/app/nlp_extractor.py`: Mendukung 13 bahan baku kanonis, ekstraksi dua arah urutan kata (`<bahan> <qty> <satuan>` & `<qty> <satuan> <bahan>`), sanitasi kata benda bahan baku (`sanitize_restock_item_name` agar subjek/kata kerja kalimat tidak ikut tersimpan sebagai nama bahan), pecahan bahasa Indonesia (*setengah*, *seperempat*, *dua setengah*), normalisasi satuan standar (`kg`→`gram`, `liter`→`ml`, `porsi` mie→`150 gram`, `rak` telur→`30 butir`), dan penyaringan angka harga (`Rp`, `rb`, `k`).
+  - `ai-service/app/chat_service.py`: Menangani percakapan multi-turn, aksi manajemen menu/promo, ekspor laporan PDF/CSV, serta pencatatan **transaksi penjualan offline kasir** (`offline_sale` → kartu konfirmasi `POST /api/v1/transactions/offline`, memisahkan pesanan menu seperti *"ada yang pesan mie ayam 12 porsi"* agar tidak pernah masuk ke tabel bahan baku `ingredients`).
   - `ai-service/app/ocr_service.py`: Validasi MIME/ukuran (`<= 5 MB`)/*magic bytes*, *structured JSON output* + *few-shot prompt* melalui Gemini Vision API, *throttling* & *retry*, serta *fallback* otomatis ke Groq Vision atau formulir manual saat terjadi *rate limit* (`429`) / gangguan jaringan.
+
+### Side Quest: Normalisasi Bahasa Sunda (`indobenchmark/indobart-v2`)
+Untuk mendukung komunikasi Bahasa Sunda (*basa loma* maupun *basa lemes*) di wilayah UMKM Jawa Barat tanpa mengubah pipeline guardrails/NLP inti, model seq2seq **`indobenchmark/indobart-v2`** di-*fine-tune* sebagai penerjemah **Sunda → Indonesia** di Google Colab GPU T4 (6 epoch, `179.6 detik`) menggunakan korpus campuran:
+- **Korpus Publik:** `IndoNLP/NusaX-MT` (`train`/`valid`/`test` resmi bahasa `sundanese` ↔ `indonesian`).
+- **Dataset Domain UMKM:** `ai-service/data/sunda_umkm_parallel.csv` (**120 pasangan sintetis representatif**, `source_type = synthetic_umkm_sunda` — stratified split 70/15/15 tanpa kebocoran data).
+
+| Split Evaluasi | Jumlah Data | BLEU Before | **BLEU After** | chrF++ Before | **chrF++ After** |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Samudera Jaya UMKM Test** *(held-out)* | 18 | `0.00` | **`80.96`** | `10.85` | **`89.40`** |
+| **NusaX-MT Test Full** *(general benchmark)* | 400 | — *(0.01 di slice 100)* | **`48.20`** | — *(9.39 di slice 100)* | **`69.45`** |
+
+- **Integrasi Ringan (Tanpa PyTorch di Backend Utama):** `ai-service/app/sunda_service.py` mendeteksi kosakata Sunda via `looks_sundanese()` (0ms untuk input Bahasa Indonesia) dan meneruskannya ke `INDOBART_API_URL` jika diaktifkan (kit Docker tersedia di `ai-service/hf-space-indobart/` untuk *hosting* gratis di Hugging Face Spaces).
 
 ### Rekap Uji Penolakan Input Di Luar Konteks & Guardrails
 Seluruh skenario berikut diverifikasi otomatis melalui `python ai-service/tests/test_guardrails.py` (status HTTP `422`, kode `OUT_OF_CONTEXT_OR_INVALID`):

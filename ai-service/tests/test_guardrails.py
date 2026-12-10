@@ -1189,6 +1189,10 @@ def test_sunda_dataset_and_notebook_integrity():
         assert token in full_source, f"Token wajib tidak ditemukan di notebook: {token}"
     assert "from indobenchmark import" not in code_source
     assert "model.config.forced_bos_token_id" not in code_source
+    assert "forced_bos_token_id = None" in code_source
+    assert "forced_bos_token_id=None" in code_source
+    assert "forced_bos_token_id = IND_ID" not in code_source
+    assert "forced_bos_token_id=IND_ID" not in code_source
     assert "_get_generation_parameters" in code_source
     assert "pip install -q sentencepiece" in code_source
     assert "indobenchmark-toolkit" not in code_source.split("pip install", 1)[-1].splitlines()[0]
@@ -1196,6 +1200,115 @@ def test_sunda_dataset_and_notebook_integrity():
     for c in code_cells:
         py_lines = [ln for ln in "".join(c.get("source") or []).splitlines() if not ln.lstrip().startswith(("!", "%"))]
         ast.parse("\n".join(py_lines))
+
+    hf_app = root_dir / "hf-space-indobart" / "app.py"
+    assert hf_app.exists(), f"HF Space app.py tidak ditemukan: {hf_app}"
+    ast.parse(hf_app.read_text(encoding="utf-8"))
+
+
+def test_sunda_translator_hook():
+    import csv
+    from app.sunda_service import looks_sundanese
+
+    # 1. Input Bahasa Indonesia murni tidak boleh memicu request terjemahan Sunda
+    for id_phrase in (
+        "beli mie basah 5 kg",
+        "ada yang pesan mie ayam 12 porsi",
+        "cek stok yang kurang hari ini",
+        "ubah harga mie ayam jadi 13000",
+        "saya beli tepung terigu 5 kg",
+    ):
+        assert looks_sundanese(id_phrase) is False, f"False positive looks_sundanese pada '{id_phrase}'"
+
+    # 2. Minimal 95% baris Sunda pada dataset UMKM harus terdeteksi oleh looks_sundanese()
+    csv_path = Path(__file__).resolve().parent.parent / "data" / "sunda_umkm_parallel.csv"
+    with csv_path.open("r", encoding="utf-8", newline="") as f:
+        sunda_rows = list(csv.DictReader(f))
+    detected_cnt = sum(1 for r in sunda_rows if looks_sundanese(r["sun"]))
+    assert detected_cnt / len(sunda_rows) >= 0.95, f"Recall looks_sundanese rendah: {detected_cnt}/{len(sunda_rows)}"
+
+    # 3. Health check menyertakan has_indobart_url
+    rh = client.get("/api/v1/ai/health")
+    assert rh.status_code == 200
+    assert "has_indobart_url" in rh.json()["data"]
+
+    store_ctx = {
+        "ingredients": [
+            {"id": 1, "name": "Mie Basah", "current_stock": 4500, "unit": "gram", "rop": 1500},
+            {"id": 2, "name": "Bakso", "current_stock": 90, "unit": "butir", "rop": 30},
+        ],
+        "menus": [
+            {"id": 1, "name": "Mie Ayam", "category": "Makanan", "price": 12000, "max_servings_available": 20},
+        ],
+        "recommendations": [],
+    }
+
+    sunda_map = {
+        "aya nu mesen mie ayam 12 porsi": "ada yang pesan mie ayam 12 porsi",
+        "meser mie basah 5 kg sareng bakso 100 siki": "beli mie basah 5 kg dan bakso 100 butir",
+        "kumaha cuaca dinten ieu di bandung hujan atanapi panas?": "cuaca hari ini di bandung hujan atau panas?",
+    }
+
+    async def fake_sunda_translate(self, url, headers=None, json=None):
+        txt = (json or {}).get("text", "")
+        return _MockResponse(200, {"translated_text": sunda_map.get(txt, txt), "model": "indobart-v2-sunda-test"})
+
+    async def fake_sunda_down(self, url, headers=None, json=None):
+        raise httpx.ConnectTimeout("HF Space sleeping")
+
+    sid = "pytest-sunda-hook"
+    with _temp_env(
+        GEMINI_API_KEY=None,
+        GROQ_API_KEY=None,
+        AI_PROVIDER_PREFERENCE="auto",
+        INDOBART_API_URL="https://fake-space.hf.space/translate",
+    ):
+        with patch.object(httpx.AsyncClient, "post", fake_sunda_translate):
+            # A. Chat Sunda offline sale -> offline_sale action_card Mie Ayam x12
+            client.delete(f"/api/v1/ai/chat/{sid}")
+            r_sale = client.post(
+                "/api/v1/ai/chat",
+                json={"session_id": sid, "message": "aya nu mesen mie ayam 12 porsi", "inventory_context": store_ctx},
+            )
+            assert r_sale.status_code == 200, r_sale.text
+            ds = r_sale.json()["data"]
+            assert ds["intent"] == "offline_sale"
+            assert ds["items"] == []
+            assert ds["action_card"]["kind"] == "offline_sale"
+            assert ds["action_card"]["items"][0]["menu_name"] == "Mie Ayam"
+            assert ds["action_card"]["items"][0]["quantity"] == 12
+
+            # B. /restock-parse Sunda -> diterjemahkan ke Indonesia lalu diekstrak presisi
+            r_restock = client.post(
+                "/api/v1/ai/restock-parse",
+                json={"input_type": "text", "text": "meser mie basah 5 kg sareng bakso 100 siki"},
+            )
+            assert r_restock.status_code == 200, r_restock.text
+            items_got = [
+                (it["matched_ingredient_name"], it["normalized_quantity"], it["normalized_unit"])
+                for it in r_restock.json()["data"]["items"]
+            ]
+            assert items_got == [("Mie Basah", 5000, "gram"), ("Bakso", 100, "butir")], items_got
+
+            # C. Chat Sunda di luar konteks -> diterjemahkan lalu diblokir guardrails 422
+            r_oos = client.post(
+                "/api/v1/ai/chat",
+                json={
+                    "session_id": sid,
+                    "message": "kumaha cuaca dinten ieu di bandung hujan atanapi panas?",
+                    "inventory_context": store_ctx,
+                },
+            )
+            assert r_oos.status_code == 422, r_oos.text
+            assert r_oos.json()["error"]["code"] == "OUT_OF_CONTEXT_OR_INVALID"
+
+        # D. Jika endpoint HF Space timeout/offline, sistem tidak pernah crash (graceful fallback)
+        with patch.object(httpx.AsyncClient, "post", fake_sunda_down):
+            r_down = client.post(
+                "/api/v1/ai/restock-parse",
+                json={"input_type": "text", "text": "meser mie basah 5 kg"},
+            )
+            assert r_down.status_code in (200, 422), r_down.text
 
 
 if __name__ == "__main__":
@@ -1212,4 +1325,5 @@ if __name__ == "__main__":
     test_contextual_followup_and_no_udah_beli()
     test_noun_extraction_and_offline_sale_chat()
     test_sunda_dataset_and_notebook_integrity()
+    test_sunda_translator_hook()
     print("\nALL GUARDRAILS, NLP, CHATBOT OPS, CONTEXTUAL FOLLOWUP, MAPS/DELIVERY/PAY-GUARD READY!")
