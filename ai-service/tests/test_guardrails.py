@@ -897,6 +897,420 @@ def test_contextual_followup_and_no_udah_beli():
         assert t_after_clear.json()["data"]["items"][0]["normalized_quantity"] == 30
 
 
+def test_noun_extraction_and_offline_sale_chat():
+    from app.nlp_extractor import extract_restock_with_warnings
+
+    noun_cases = [
+        ("saya beli tepung terigu 5 kg", [("Tepung Terigu", 5000, "gram")]),
+        ("kita beli minyak goreng 5 liter", [("Minyak Goreng", 5000, "ml")]),
+        ("barusan datang saos sambal 3 botol", [("Saos Sambal", 3, "botol")]),
+        ("saya pesan 2 kg bawang putih", [("Bawang Putih", 2000, "gram")]),
+        ("tadi ibu beli 3 kg gula pasir", [("Gula Pasir", 3000, "gram")]),
+        ("tolong catetin pembelian merica bubuk 4 bungkus", [("Merica Bubuk", 4, "pcs")]),
+        ("tolong catat pembelian kecap asin 2 botol", [("Kecap Asin", 2, "botol")]),
+    ]
+    for phrase, expected in noun_cases:
+        extracted, _ = extract_restock_with_warnings(phrase)
+        got = [(it["matched_ingredient_name"], it["normalized_quantity"], it["normalized_unit"]) for it in extracted]
+        assert got == expected, f"Mismatch noun extraction for '{phrase}': got={got}, expected={expected}"
+
+    for order_phrase in (
+        "ada yang pesen mie ayam 12 porsi",
+        "ada pesanan mie ayam 12 porsi",
+        "ada yang order mie ayam 12 porsi",
+    ):
+        extracted, _ = extract_restock_with_warnings(order_phrase)
+        assert extracted == [], f"Order phrase should not extract restock item: {order_phrase} -> {extracted}"
+
+    store_ctx = {
+        "ingredients": [
+            {"id": 1, "name": "Mie Basah", "current_stock": 4500, "unit": "gram", "rop": 1500},
+            {"id": 6, "name": "Ceker Ayam", "current_stock": 1000, "unit": "gram", "rop": 300},
+        ],
+        "menus": [
+            {"id": 1, "name": "Mie Ayam", "category": "Makanan", "price": 12000, "max_servings_available": 20},
+            {"id": 2, "name": "Mie Ayam Ceker, Pangsit Goreng", "category": "Makanan", "price": 17000, "max_servings_available": 10},
+            {"id": 5, "name": "Mie Bakso Kuah", "category": "Makanan", "price": 15000, "max_servings_available": 15},
+            {"id": 11, "name": "Teh Botol Sosro", "category": "Minuman", "price": 5000, "max_servings_available": 24},
+            {"id": 12, "name": "Air Mineral 600ml", "category": "Minuman", "price": 4000, "max_servings_available": 24},
+        ],
+        "recommendations": [],
+    }
+
+    sid = "pytest-offline-sale"
+    with _temp_env(GEMINI_API_KEY=None, GROQ_API_KEY=None, AI_PROVIDER_PREFERENCE="auto"):
+        client.delete(f"/api/v1/ai/chat/{sid}")
+
+        # 1. Pesanan offline jelas -> offline_sale action_card, items restock tetap kosong!
+        r1 = client.post(
+            "/api/v1/ai/chat",
+            json={"session_id": sid, "message": "ada yang pesan mie ayam 12 porsi", "inventory_context": store_ctx},
+        )
+        assert r1.status_code == 200, r1.text
+        d1 = r1.json()["data"]
+        assert d1["intent"] == "offline_sale"
+        assert d1["items"] == [], f"Menu sale leaked into restock items: {d1['items']}"
+        assert d1["action_card"]["kind"] == "offline_sale"
+        assert d1["action_card"]["payment_method"] == "tunai"
+        assert len(d1["action_card"]["items"]) == 1
+        assert d1["action_card"]["items"][0]["menu_id"] == 1
+        assert d1["action_card"]["items"][0]["menu_name"] == "Mie Ayam"
+        assert d1["action_card"]["items"][0]["quantity"] == 12
+        assert d1["action_card"]["total_amount"] == 144000
+
+        # 2. Multi-item offline order + QRIS + varian nama pendek
+        r2 = client.post(
+            "/api/v1/ai/chat",
+            json={
+                "session_id": sid,
+                "message": "ada yang pesen 2 porsi mie ayam ceker dan 3 teh botol sosro bayar qris",
+                "inventory_context": store_ctx,
+            },
+        )
+        assert r2.status_code == 200, r2.text
+        d2 = r2.json()["data"]
+        assert d2["intent"] == "offline_sale"
+        assert d2["items"] == []
+        assert d2["action_card"]["payment_method"] == "qris"
+        got_sale = [(it["menu_name"], it["quantity"]) for it in d2["action_card"]["items"]]
+        assert got_sale == [("Mie Ayam Ceker, Pangsit Goreng", 2), ("Teh Botol Sosro", 3)], got_sale
+
+        # 3. Pesanan menu tanpa jumlah -> klarifikasi porsi, bukan masuk ingredients
+        r3 = client.post(
+            "/api/v1/ai/chat",
+            json={"session_id": sid, "message": "ada yang pesan mie ayam", "inventory_context": store_ctx},
+        )
+        assert r3.status_code == 200, r3.text
+        d3 = r3.json()["data"]
+        assert d3["needs_clarification"] is True
+        assert d3["items"] == []
+        assert d3["action_card"] is None
+
+        # 4. Pesanan menu di luar katalog -> klarifikasi, bukan masuk ingredients
+        r4 = client.post(
+            "/api/v1/ai/chat",
+            json={"session_id": sid, "message": "ada yang pesan nasi goreng 2 porsi", "inventory_context": store_ctx},
+        )
+        assert r4.status_code == 200, r4.text
+        d4 = r4.json()["data"]
+        assert d4["needs_clarification"] is True
+        assert d4["items"] == []
+        assert d4["action_card"] is None
+
+        # 5. Guardrails /restock-parse dan chat WA pelanggan tetap menolak 422
+        r_restock_block = client.post(
+            "/api/v1/ai/restock-parse",
+            json={"input_type": "text", "text": "ada yang pesan mie ayam 12 porsi"},
+        )
+        assert r_restock_block.status_code == 422
+        assert r_restock_block.json()["error"]["code"] == "OUT_OF_CONTEXT_OR_INVALID"
+
+        r_wa_block = client.post(
+            "/api/v1/ai/chat",
+            json={
+                "session_id": sid,
+                "message": "pagi bu, mau pesan mie ayam bakso 1 sama es teh manis 1 ya diantar ke blok A2",
+                "inventory_context": store_ctx,
+            },
+        )
+        assert r_wa_block.status_code == 422
+        assert r_wa_block.json()["error"]["code"] == "OUT_OF_CONTEXT_OR_INVALID"
+
+    # 6. Mocked LLM returning noisy raw_name -> disanitasi ke kata benda bersih
+    noisy_llm_reply = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {
+                            "text": json.dumps(
+                                {
+                                    "is_in_scope": True,
+                                    "intent": "restock_inventaris",
+                                    "reply": "Baik, saya catat Bawang Merah 2 kg.",
+                                    "needs_clarification": False,
+                                    "items": [{"raw_name": "saya beli bawang merah", "quantity": 2, "unit": "kg", "confidence": 0.92}],
+                                }
+                            )
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+    offline_llm_reply = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {
+                            "text": json.dumps(
+                                {
+                                    "is_in_scope": True,
+                                    "intent": "offline_sale",
+                                    "reply": "Siap, saya siapkan transaksi 4x Mie Bakso Kuah.",
+                                    "needs_clarification": False,
+                                    "items": [],
+                                    "offline_sale": {
+                                        "payment_method": "transfer",
+                                        "notes": "Meja 3",
+                                        "items": [{"menu_name": "Mie Bakso Kuah", "quantity": 4}],
+                                    },
+                                }
+                            )
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+
+    async def fake_noisy_llm(self, url, headers=None, json=None):
+        return _MockResponse(200, noisy_llm_reply)
+
+    async def fake_offline_llm(self, url, headers=None, json=None):
+        return _MockResponse(200, offline_llm_reply)
+
+    sid_llm = "pytest-offline-llm"
+    with _temp_env(GEMINI_API_KEY="fake-gem", GROQ_API_KEY=None, AI_PROVIDER_PREFERENCE="gemini"):
+        client.delete(f"/api/v1/ai/chat/{sid_llm}")
+        with patch.object(httpx.AsyncClient, "post", fake_noisy_llm):
+            rn = client.post(
+                "/api/v1/ai/chat",
+                json={"session_id": sid_llm, "message": "catatkan belanja dapur kemarin ya", "inventory_context": store_ctx},
+            )
+            assert rn.status_code == 200, rn.text
+            dn = rn.json()["data"]
+            assert dn["items"][0]["matched_ingredient_name"] == "Bawang Merah", dn["items"]
+
+        client.delete(f"/api/v1/ai/chat/{sid_llm}")
+        with patch.object(httpx.AsyncClient, "post", fake_offline_llm):
+            ro = client.post(
+                "/api/v1/ai/chat",
+                json={"session_id": sid_llm, "message": "tolong masukin transaksi meja 3 tadi ya", "inventory_context": store_ctx},
+            )
+            assert ro.status_code == 200, ro.text
+            do = ro.json()["data"]
+            assert do["intent"] == "offline_sale"
+            assert do["items"] == []
+            assert do["action_card"]["kind"] == "offline_sale"
+            assert do["action_card"]["payment_method"] == "transfer"
+            assert do["action_card"]["items"][0]["menu_name"] == "Mie Bakso Kuah"
+            assert do["action_card"]["items"][0]["quantity"] == 4
+
+
+def test_sunda_dataset_and_notebook_integrity():
+    import ast
+    import csv
+    from collections import Counter
+    from app.nlp_extractor import extract_restock_with_warnings
+    from app.guardrails import has_non_restock_pattern, load_intent_model
+    from app.chat_service import _detect_offline_sale_local
+
+    root_dir = Path(__file__).resolve().parent.parent
+    csv_path = root_dir / "data" / "sunda_umkm_parallel.csv"
+    assert csv_path.exists(), f"Dataset Sunda tidak ditemukan: {csv_path}"
+
+    raw_bytes = csv_path.read_bytes()
+    assert not raw_bytes.startswith(b"\xef\xbb\xbf"), "CSV tidak boleh memiliki UTF-8 BOM"
+
+    with csv_path.open("r", encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        assert reader.fieldnames == ["id", "sun", "ind", "category", "source_type"], reader.fieldnames
+        rows = list(reader)
+
+    assert len(rows) >= 120, f"Jumlah baris minimal 120, terbaca {len(rows)}"
+    seen_sun = set()
+    allowed_cats = {"restock_inventaris", "offline_sale", "inventory_query", "menu_ops", "out_of_scope"}
+    for row in rows:
+        for col in ("id", "sun", "ind", "category", "source_type"):
+            assert str(row[col]).strip() != "", f"Kolom {col} kosong pada id={row.get('id')}"
+        assert row["source_type"] == "synthetic_umkm_sunda", row
+        assert row["category"] in allowed_cats, row
+        key = row["sun"].strip().lower()
+        assert key not in seen_sun, f"Duplikat teks Sunda: {row['sun']}"
+        seen_sun.add(key)
+
+    counts = Counter(r["category"] for r in rows)
+    assert counts["restock_inventaris"] >= 45, counts
+    assert counts["offline_sale"] >= 20, counts
+    assert counts["inventory_query"] >= 12, counts
+    assert counts["menu_ops"] >= 12, counts
+    assert counts["out_of_scope"] >= 12, counts
+
+    restock_rows = [r for r in rows if r["category"] == "restock_inventaris"]
+    extracted_ok = sum(1 for r in restock_rows if extract_restock_with_warnings(r["ind"])[0])
+    assert extracted_ok / len(restock_rows) >= 0.95, f"Restock compatibility {extracted_ok}/{len(restock_rows)}"
+
+    model = load_intent_model()
+    oos_rows = [r for r in rows if r["category"] == "out_of_scope"]
+    oos_blocked = sum(
+        1
+        for r in oos_rows
+        if has_non_restock_pattern(r["ind"]) or (model is not None and str(model.predict([r["ind"]])[0]) == "out_of_scope")
+    )
+    assert oos_blocked / len(oos_rows) >= 0.90, f"Out-of-scope compatibility {oos_blocked}/{len(oos_rows)}"
+
+    sample_menus = [
+        {"id": 1, "name": "Mie Ayam", "price": 12000},
+        {"id": 2, "name": "Mie Ayam Ceker, Pangsit Goreng", "price": 17000},
+        {"id": 5, "name": "Mie Bakso Kuah", "price": 15000},
+        {"id": 10, "name": "Pangsit Goreng", "price": 8000},
+        {"id": 11, "name": "Teh Botol Sosro", "price": 5000},
+    ]
+    res_sale = _detect_offline_sale_local("ada yang pesan mie ayam 12 porsi", sample_menus)
+    assert res_sale and res_sale.get("action_card", {}).get("kind") == "offline_sale"
+
+    nb_path = root_dir / "notebooks" / "finetune_indobart_sunda.ipynb"
+    assert nb_path.exists(), f"Notebook IndoBART tidak ditemukan: {nb_path}"
+    nb_data = json.loads(nb_path.read_text(encoding="utf-8"))
+    assert nb_data.get("nbformat") == 4
+    cells = nb_data.get("cells") or []
+    assert len(cells) >= 8
+    assert any(c.get("cell_type") == "markdown" for c in cells)
+    code_cells = [c for c in cells if c.get("cell_type") == "code"]
+    assert len(code_cells) >= 7
+
+    full_source = "\n".join("".join(c.get("source") or []) for c in cells)
+    code_source = "\n".join("".join(c.get("source") or []) for c in code_cells)
+    for token in (
+        "indobenchmark/indobart-v2",
+        "IndoBARTSentencePieceTokenizer",
+        "sentencepiece.bpe.model",
+        "hf_hub_download",
+        "MBartForConditionalGeneration",
+        "IndoNLP/nusax/main/datasets/mt",
+        "sundanese",
+        "indonesian",
+        "sundanese_token_id",
+        "sunda_umkm_parallel.csv",
+        "sacrebleu",
+    ):
+        assert token in full_source, f"Token wajib tidak ditemukan di notebook: {token}"
+    assert "from indobenchmark import" not in code_source
+    assert "model.config.forced_bos_token_id" not in code_source
+    assert "forced_bos_token_id = None" in code_source
+    assert "forced_bos_token_id=None" in code_source
+    assert "forced_bos_token_id = IND_ID" not in code_source
+    assert "forced_bos_token_id=IND_ID" not in code_source
+    assert "_get_generation_parameters" in code_source
+    assert "pip install -q sentencepiece" in code_source
+    assert "indobenchmark-toolkit" not in code_source.split("pip install", 1)[-1].splitlines()[0]
+
+    for c in code_cells:
+        py_lines = [ln for ln in "".join(c.get("source") or []).splitlines() if not ln.lstrip().startswith(("!", "%"))]
+        ast.parse("\n".join(py_lines))
+
+    hf_app = root_dir / "hf-space-indobart" / "app.py"
+    assert hf_app.exists(), f"HF Space app.py tidak ditemukan: {hf_app}"
+    ast.parse(hf_app.read_text(encoding="utf-8"))
+
+
+def test_sunda_translator_hook():
+    import csv
+    from app.sunda_service import looks_sundanese
+
+    # 1. Input Bahasa Indonesia murni tidak boleh memicu request terjemahan Sunda
+    for id_phrase in (
+        "beli mie basah 5 kg",
+        "ada yang pesan mie ayam 12 porsi",
+        "cek stok yang kurang hari ini",
+        "ubah harga mie ayam jadi 13000",
+        "saya beli tepung terigu 5 kg",
+    ):
+        assert looks_sundanese(id_phrase) is False, f"False positive looks_sundanese pada '{id_phrase}'"
+
+    # 2. Minimal 95% baris Sunda pada dataset UMKM harus terdeteksi oleh looks_sundanese()
+    csv_path = Path(__file__).resolve().parent.parent / "data" / "sunda_umkm_parallel.csv"
+    with csv_path.open("r", encoding="utf-8", newline="") as f:
+        sunda_rows = list(csv.DictReader(f))
+    detected_cnt = sum(1 for r in sunda_rows if looks_sundanese(r["sun"]))
+    assert detected_cnt / len(sunda_rows) >= 0.95, f"Recall looks_sundanese rendah: {detected_cnt}/{len(sunda_rows)}"
+
+    # 3. Health check menyertakan has_indobart_url
+    rh = client.get("/api/v1/ai/health")
+    assert rh.status_code == 200
+    assert "has_indobart_url" in rh.json()["data"]
+
+    store_ctx = {
+        "ingredients": [
+            {"id": 1, "name": "Mie Basah", "current_stock": 4500, "unit": "gram", "rop": 1500},
+            {"id": 2, "name": "Bakso", "current_stock": 90, "unit": "butir", "rop": 30},
+        ],
+        "menus": [
+            {"id": 1, "name": "Mie Ayam", "category": "Makanan", "price": 12000, "max_servings_available": 20},
+        ],
+        "recommendations": [],
+    }
+
+    sunda_map = {
+        "aya nu mesen mie ayam 12 porsi": "ada yang pesan mie ayam 12 porsi",
+        "meser mie basah 5 kg sareng bakso 100 siki": "beli mie basah 5 kg dan bakso 100 butir",
+        "kumaha cuaca dinten ieu di bandung hujan atanapi panas?": "cuaca hari ini di bandung hujan atau panas?",
+    }
+
+    async def fake_sunda_translate(self, url, headers=None, json=None):
+        txt = (json or {}).get("text", "")
+        return _MockResponse(200, {"translated_text": sunda_map.get(txt, txt), "model": "indobart-v2-sunda-test"})
+
+    async def fake_sunda_down(self, url, headers=None, json=None):
+        raise httpx.ConnectTimeout("HF Space sleeping")
+
+    sid = "pytest-sunda-hook"
+    with _temp_env(
+        GEMINI_API_KEY=None,
+        GROQ_API_KEY=None,
+        AI_PROVIDER_PREFERENCE="auto",
+        INDOBART_API_URL="https://fake-space.hf.space/translate",
+    ):
+        with patch.object(httpx.AsyncClient, "post", fake_sunda_translate):
+            # A. Chat Sunda offline sale -> offline_sale action_card Mie Ayam x12
+            client.delete(f"/api/v1/ai/chat/{sid}")
+            r_sale = client.post(
+                "/api/v1/ai/chat",
+                json={"session_id": sid, "message": "aya nu mesen mie ayam 12 porsi", "inventory_context": store_ctx},
+            )
+            assert r_sale.status_code == 200, r_sale.text
+            ds = r_sale.json()["data"]
+            assert ds["intent"] == "offline_sale"
+            assert ds["items"] == []
+            assert ds["action_card"]["kind"] == "offline_sale"
+            assert ds["action_card"]["items"][0]["menu_name"] == "Mie Ayam"
+            assert ds["action_card"]["items"][0]["quantity"] == 12
+
+            # B. /restock-parse Sunda -> diterjemahkan ke Indonesia lalu diekstrak presisi
+            r_restock = client.post(
+                "/api/v1/ai/restock-parse",
+                json={"input_type": "text", "text": "meser mie basah 5 kg sareng bakso 100 siki"},
+            )
+            assert r_restock.status_code == 200, r_restock.text
+            items_got = [
+                (it["matched_ingredient_name"], it["normalized_quantity"], it["normalized_unit"])
+                for it in r_restock.json()["data"]["items"]
+            ]
+            assert items_got == [("Mie Basah", 5000, "gram"), ("Bakso", 100, "butir")], items_got
+
+            # C. Chat Sunda di luar konteks -> diterjemahkan lalu diblokir guardrails 422
+            r_oos = client.post(
+                "/api/v1/ai/chat",
+                json={
+                    "session_id": sid,
+                    "message": "kumaha cuaca dinten ieu di bandung hujan atanapi panas?",
+                    "inventory_context": store_ctx,
+                },
+            )
+            assert r_oos.status_code == 422, r_oos.text
+            assert r_oos.json()["error"]["code"] == "OUT_OF_CONTEXT_OR_INVALID"
+
+        # D. Jika endpoint HF Space timeout/offline, sistem tidak pernah crash (graceful fallback)
+        with patch.object(httpx.AsyncClient, "post", fake_sunda_down):
+            r_down = client.post(
+                "/api/v1/ai/restock-parse",
+                json={"input_type": "text", "text": "meser mie basah 5 kg"},
+            )
+            assert r_down.status_code in (200, 422), r_down.text
+
+
 if __name__ == "__main__":
     test_health_check()
     test_valid_text_extractions()
@@ -909,4 +1323,7 @@ if __name__ == "__main__":
     test_chat_operational_menu_and_report_commands()
     test_chat_promos_ideas_and_web_search()
     test_contextual_followup_and_no_udah_beli()
+    test_noun_extraction_and_offline_sale_chat()
+    test_sunda_dataset_and_notebook_integrity()
+    test_sunda_translator_hook()
     print("\nALL GUARDRAILS, NLP, CHATBOT OPS, CONTEXTUAL FOLLOWUP, MAPS/DELIVERY/PAY-GUARD READY!")

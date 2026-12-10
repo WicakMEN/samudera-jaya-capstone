@@ -354,8 +354,8 @@ def _build_text_extraction_prompt(text: str) -> str:
         f"Daftar bahan baku awal UMKM (sebagai referensi, namun BUKAN batasan — bahan dapur/kuliner baru seperti bawang putih, cabai, minyak goreng, saus, garam, dll. JUGA VALID): {known_list}.\n\n"
         "Tugas Anda:\n"
         "1. Tentukan `is_receipt`: true jika teks adalah catatan belanja/restock bahan baku makanan, minuman, bumbu, atau perlengkapan kemasan kuliner yang jelas menyebut minimal satu nama bahan DAN jumlahnya.\n"
-        "2. Jika teks ambigu tanpa jumlah/bahan spesifik (mis. 'beli bahan di pasar'), atau di luar konteks kuliner/dapur (mis. elektronik, pakaian, BBM, pertanyaan umum), set `is_receipt: false` dan `items: []`.\n"
-        "3. Ekstrak setiap bahan ke array `items` berisi `{raw_name, quantity, unit, confidence}` (0.0 - 1.0).\n"
+        "2. Jika teks ambigu tanpa jumlah/bahan spesifik (mis. 'beli bahan di pasar'), pesanan menu matang pelanggan (mis. 'ada yang pesan mie ayam 12 porsi'), atau di luar konteks kuliner/dapur (mis. elektronik, pakaian, BBM, pertanyaan umum), set `is_receipt: false` dan `items: []`.\n"
+        "3. Ekstrak setiap bahan ke array `items` berisi `{raw_name, quantity, unit, confidence}` (0.0 - 1.0). Isi `raw_name` HANYA dengan kata benda nama bahan baku (tanpa subjek/kata kerja seperti 'beli', 'saya', 'pesan', 'tadi').\n"
         "4. Abaikan angka harga (Rp/rb/ribu/k). Kembalikan JSON valid SAJA.\n\n"
         f"Teks pengguna: {text}"
     )
