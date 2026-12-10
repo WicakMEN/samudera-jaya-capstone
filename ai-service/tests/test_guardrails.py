@@ -1189,6 +1189,7 @@ def test_sunda_dataset_and_notebook_integrity():
         assert token in full_source, f"Token wajib tidak ditemukan di notebook: {token}"
     assert "from indobenchmark import" not in code_source
     assert "model.config.forced_bos_token_id" not in code_source
+    assert "_get_generation_parameters" in code_source
     assert "pip install -q sentencepiece" in code_source
     assert "indobenchmark-toolkit" not in code_source.split("pip install", 1)[-1].splitlines()[0]
 
