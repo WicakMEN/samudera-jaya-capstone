@@ -22,9 +22,11 @@ from app.guardrails import (
     validate_restock_request,
 )
 from app.nlp_extractor import (
+    INGREDIENT_ALIASES,
     extract_restock_with_warnings,
     get_known_ingredients_summary,
     normalize_item,
+    sanitize_restock_item_name,
 )
 from app.ocr_service import (
     ImageValidationError,
@@ -294,8 +296,15 @@ async def _restock_parse_core(request: Request):
             llm_text_result = await parse_restock_text_with_llm(raw_text)
             if llm_text_result and llm_text_result.get("is_receipt") and llm_text_result.get("items"):
                 for raw_item in llm_text_result["items"]:
+                    raw_item_name = str(raw_item.get("raw_name") or "").strip()
+                    if not raw_item_name:
+                        continue
+                    if raw_item_name.lower() not in INGREDIENT_ALIASES:
+                        raw_item_name = sanitize_restock_item_name(raw_item_name)
+                        if not raw_item_name:
+                            continue
                     norm_item, item_warns = normalize_item(
-                        raw_name=raw_item["raw_name"],
+                        raw_name=raw_item_name,
                         raw_qty=raw_item["quantity"],
                         raw_unit=raw_item["unit"],
                         confidence=raw_item.get("confidence", 0.9),
