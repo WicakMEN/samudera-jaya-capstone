@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 ENV_PATH = BASE_DIR / ".env"
-DATA_DIR = BASE_DIR / "data"
+DATA_DIR = Path("/tmp/samudera-jaya-ai-data") if os.getenv("VERCEL") else (BASE_DIR / "data")
 LOGS_PATH = DATA_DIR / "ai_logs.json"
 SESSIONS_PATH = DATA_DIR / "chat_sessions.json"
 

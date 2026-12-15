@@ -7,7 +7,10 @@ import apiRouter from "./routes/api.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-export const UPLOADS_DIR = path.resolve(__dirname, "../uploads");
+const REPO_UPLOADS_DIR = path.resolve(__dirname, "../uploads");
+export const UPLOADS_DIR = process.env.VERCEL
+  ? path.resolve("/tmp/samudera-jaya-uploads")
+  : REPO_UPLOADS_DIR;
 
 function parseAllowedOrigins() {
   const raw = process.env.CORS_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173";
