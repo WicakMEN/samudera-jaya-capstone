@@ -63,6 +63,8 @@ def get_ai_settings() -> Dict[str, Any]:
         "has_groq_key": bool(groq_key),
         "gemini_key_masked": _mask_key(gemini_key),
         "groq_key_masked": _mask_key(groq_key),
+        "indobart_api_url": os.getenv("INDOBART_API_URL", "").strip(),
+        "has_indobart_url": bool(os.getenv("INDOBART_API_URL", "").strip()),
         "available_models": {
             "provider_preferences": PROVIDER_PREFERENCES,
             "gemini": GEMINI_MODEL_OPTIONS,
@@ -146,6 +148,14 @@ def update_ai_settings(payload: Dict[str, Any], persist: bool = True) -> Dict[st
         key = str(payload["groq_api_key"]).strip()
         os.environ["GROQ_API_KEY"] = key
         env_updates["GROQ_API_KEY"] = key
+
+    if "indobart_api_url" in payload:
+        url_val = str(payload["indobart_api_url"] or "").strip()
+        if url_val:
+            os.environ["INDOBART_API_URL"] = url_val
+        else:
+            os.environ.pop("INDOBART_API_URL", None)
+        env_updates["INDOBART_API_URL"] = url_val
 
     if persist:
         with _io_lock:

@@ -22,9 +22,11 @@ from app.guardrails import (
     validate_restock_request,
 )
 from app.nlp_extractor import (
+    INGREDIENT_ALIASES,
     extract_restock_with_warnings,
     get_known_ingredients_summary,
     normalize_item,
+    sanitize_restock_item_name,
 )
 from app.ocr_service import (
     ImageValidationError,
@@ -50,6 +52,7 @@ from app.speech_service import (
     STTUpstreamError,
     transcribe_audio,
 )
+from app.sunda_service import get_indobart_api_url, maybe_translate_sunda
 
 load_dotenv()
 
@@ -129,6 +132,7 @@ def health_check():
             "gemini_model": settings.get("gemini_model", ""),
             "has_gemini_key": settings.get("has_gemini_key", False),
             "has_groq_key": settings.get("has_groq_key", False),
+            "has_indobart_url": bool(get_indobart_api_url()),
             "supported_ingredients_count": len(get_known_ingredients_summary()),
         },
     }
@@ -282,6 +286,11 @@ async def _restock_parse_core(request: Request):
         except Exception:
             body = {}
         raw_text = str((body or {}).get("text") or "").strip()
+        if raw_text:
+            sunda_res = await maybe_translate_sunda(raw_text)
+            if sunda_res["translated"]:
+                raw_text = sunda_res["text"]
+                model_used = f"{model_used}+{sunda_res['provider']}"
         validation_text = raw_text
         extracted_items, extraction_warnings = extract_restock_with_warnings(raw_text)
 
@@ -294,8 +303,15 @@ async def _restock_parse_core(request: Request):
             llm_text_result = await parse_restock_text_with_llm(raw_text)
             if llm_text_result and llm_text_result.get("is_receipt") and llm_text_result.get("items"):
                 for raw_item in llm_text_result["items"]:
+                    raw_item_name = str(raw_item.get("raw_name") or "").strip()
+                    if not raw_item_name:
+                        continue
+                    if raw_item_name.lower() not in INGREDIENT_ALIASES:
+                        raw_item_name = sanitize_restock_item_name(raw_item_name)
+                        if not raw_item_name:
+                            continue
                     norm_item, item_warns = normalize_item(
-                        raw_name=raw_item["raw_name"],
+                        raw_name=raw_item_name,
                         raw_qty=raw_item["quantity"],
                         raw_unit=raw_item["unit"],
                         confidence=raw_item.get("confidence", 0.9),

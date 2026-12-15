@@ -255,7 +255,10 @@ export default function AiRestockTab({
             setDraftIntent("restock_inventaris");
             setDraftModel("chat_memory");
           }
-          if (sess.value.pending_action && ["menu_create", "menu_update", "menu_photo", "promo_create", "promo_update"].includes(sess.value.pending_action.kind)) {
+          if (
+            sess.value.pending_action &&
+            ["menu_create", "menu_update", "menu_photo", "promo_create", "promo_update", "offline_sale"].includes(sess.value.pending_action.kind)
+          ) {
             setPendingAction(sess.value.pending_action);
           }
         }
@@ -714,7 +717,10 @@ export default function AiRestockTab({
         setPendingAction(null);
         setStagedPhotoFile(null);
       } else {
-        if (data.action_card && ["menu_create", "menu_update", "menu_photo", "promo_create", "promo_update"].includes(data.action_card.kind)) {
+        if (
+          data.action_card &&
+          ["menu_create", "menu_update", "menu_photo", "promo_create", "promo_update", "offline_sale"].includes(data.action_card.kind)
+        ) {
           setPendingAction(data.action_card);
           if (attachedImage) {
             setStagedPhotoFile(attachedImage);
@@ -722,7 +728,7 @@ export default function AiRestockTab({
         }
         if (
           Array.isArray(data.items) &&
-          !["inventory_query", "report_export", "menu_create", "menu_update", "menu_photo", "promo_create", "promo_update", "business_ideas", "web_research"].includes(data.intent)
+          !["inventory_query", "report_export", "menu_create", "menu_update", "menu_photo", "promo_create", "promo_update", "offline_sale", "business_ideas", "web_research"].includes(data.intent)
         ) {
           if (data.items.length > 0) {
             setDraft(buildDraftFromItems(data.items, ingredients));
@@ -1441,7 +1447,7 @@ export default function AiRestockTab({
                 <div className="rounded-xl border border-dashed border-[#E5E5E5] p-6 text-center space-y-3">
                   <p className="font-semibold text-sm">Belum ada draf aksi tertunda</p>
                   <p className="text-xs sm:text-sm text-[#525252]">
-                    Kirim catatan belanja, foto nota, perintah ubah/tambah menu, atau minta cetak laporan PDF/CSV di chat sebelah kiri.
+                    Kirim catatan belanja, foto nota, catat pesanan offline, perintah ubah/tambah menu, atau minta cetak laporan PDF/CSV di chat sebelah kiri.
                   </p>
                   <button
                     type="button"

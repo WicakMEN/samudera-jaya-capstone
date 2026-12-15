@@ -184,6 +184,7 @@ ALIAS_LOOKAHEADS = {
     "bakso": r"bakso(?!\s+kuah\b)",
     "baso": r"baso(?!\s+kuah\b)",
     "ayam": r"(?<!mie\s)(?<!mi\s)(?<!ceker\s)(?<!pangsit\s)ayam(?!\s+(?:bakso|baso|ceker|telor|telur|pangsit|original|spesial|goreng|rebus|kuah)\b)",
+    "kecap": r"kecap(?!\s+(?:asin|ikan|inggris|wijen)\b)",
 }
 
 
@@ -251,7 +252,33 @@ _GENERIC_NON_INGREDIENTS = {
     "udah", "sudah", "beli", "dibeli", "restok", "restock", "tadi", "barusan", "itu", "ini",
 }
 _NON_INGREDIENT_TOKENS = _LEADING_FILLERS | _GENERIC_NON_INGREDIENTS | _BOUNDARY_STOPWORDS | _TRAILING_FILLERS
-_MENU_PHRASES = {"mie ayam", "mie yamin", "bakso kuah", "es teh", "es teh manis", "teh manis"}
+_PRE_QTY_BRIDGES = {"nya", "sebanyak", "seberat", "sejumlah", "sekitar", "total", "kira", "aja", "saja"}
+_ACTION_CLAUSE_VERBS = {
+    "beli", "membeli", "dibeli", "beliin", "belikan", "belanja", "belanjaan", "pembelian",
+    "pesan", "pesen", "pesanan", "pesenan", "order", "orderan",
+    "tambah", "tambahkan", "tambahin", "tambahan", "nambah", "ditambah",
+    "masuk", "masukin", "masukkan", "ambil", "ngambil", "diambil",
+    "kirim", "dikirim", "kiriman", "datang", "dateng", "terima", "diterima", "antar", "diantar", "bawa", "dibawa",
+    "catat", "catet", "catetin", "catatkan", "input", "rekam",
+    "restok", "restock", "habis", "abis", "terjual", "jual", "laku", "keluar",
+    "pakai", "kepakai", "dipakai", "minta", "kasih", "butuh", "perlu", "bungkusin",
+}
+_SUBJECT_AND_CLAUSE_TOKENS = {
+    "saya", "sy", "aku", "ak", "gw", "gue", "gua", "kami", "kita", "anda", "kamu", "dia", "mereka",
+    "orang", "pembeli", "pelanggan", "customer", "cust", "konsumen", "tamu",
+    "driver", "ojol", "kurir", "supplier", "abang", "abangnya", "ibu", "bapak",
+    "owner", "kasir", "admin", "pegawai", "karyawan", "teman", "temen", "tetangga", "meja",
+    "tolong", "tlg", "tolongin", "mohon", "coba", "cek", "liat", "lihat",
+    "hari", "pagi", "siang", "sore", "malam", "sekarang", "skrg",
+    "ke", "dari", "sedang", "lg", "ingin", "pengen", "pingin", "bisa", "boleh", "stock",
+}
+_CLAUSE_BREAK_TOKENS = _NON_INGREDIENT_TOKENS | _ACTION_CLAUSE_VERBS | _SUBJECT_AND_CLAUSE_TOKENS
+_MENU_PHRASES = {
+    "mie ayam", "mie yamin", "bakso kuah", "es teh", "es teh manis", "teh manis",
+    "mie ayam ceker", "mie ayam bakso", "mie ayam telor", "mie ayam telur", "mie ayam pangsit",
+    "mie bakso", "mie bakso kuah", "mie yamin bakso", "mie yamin ceker",
+    "pangsit goreng", "pangsit ayam", "pangsit rebus", "bakso urat", "bakso malang", "bakso spesial",
+}
 _OPEN_WORD = r"[a-zA-ZÀ-ÿ]+"
 OPEN_NAME_FIRST_REGEX = re.compile(
     rf"\b(?P<name>{_OPEN_WORD}(?:\s+{_OPEN_WORD}){{0,3}})\s*(?P<qty>-?\d+(?:[.,]\d+)?)\s*(?P<unit>{UNITS_PATTERN})\b",
@@ -406,6 +433,10 @@ def normalize_item(
     """Menormalisasi satu item bahan & kuantitas (dipakai bersama oleh jalur NLP teks dan OCR Vision)."""
     warnings: List[str] = []
     clean_name = " ".join((raw_name or "").strip().split())
+    if clean_name.lower() not in INGREDIENT_ALIASES:
+        cleaned = sanitize_restock_item_name(clean_name)
+        if cleaned:
+            clean_name = cleaned
     clean_unit = (raw_unit or "").strip().lower() or "pcs"
 
     alias_info = _resolve_alias(clean_name)
@@ -468,28 +499,54 @@ def _overlaps(span: Tuple[int, int], occupied: List[Tuple[int, int]]) -> bool:
     return any(span[0] < end and span[1] > start for start, end in occupied)
 
 
-def _clean_open_name(raw: str, qty_first: bool = False) -> str:
-    words = [w.strip(".,;:!?") for w in (raw or "").split() if w.strip(".,;:!?")]
+def sanitize_restock_item_name(raw: str, *, qty_first: bool = False) -> str:
+    """Memisahkan frasa kata benda bahan baku dari subjek/kata kerja/klausa kalimat."""
+    # ponytail: pemotongan berbasis kamus batas klausa _CLAUSE_BREAK_TOKENS; jika muncul kata kerja/subjek baru di luar daftar, upgrade ke POS/NER tagger atau LLM.
+    words = [w.strip(".,;:!?()[]\"'") for w in (raw or "").split() if w.strip(".,;:!?()[]\"'")]
+    if not words:
+        return ""
     if qty_first:
+        qty_first_stop = _BOUNDARY_STOPWORDS | _TRAILING_FILLERS | _ACTION_CLAUSE_VERBS | _SUBJECT_AND_CLAUSE_TOKENS
         kept: List[str] = []
         for w in words:
-            if w.lower() in _BOUNDARY_STOPWORDS or w.lower() in _TRAILING_FILLERS:
+            if w.lower() in qty_first_stop:
                 break
             kept.append(w)
         words = kept
-    while words and words[0].lower() in _LEADING_FILLERS:
+    else:
+        if words[-1].lower() in _ACTION_CLAUSE_VERBS:
+            return ""
+        trailing_cut = _BOUNDARY_STOPWORDS | _TRAILING_FILLERS | _PRE_QTY_BRIDGES | _CLAUSE_BREAK_TOKENS
+        while words and words[-1].lower() in trailing_cut:
+            words.pop()
+        if not words:
+            return ""
+        cut_idx = -1
+        for idx, w in enumerate(words):
+            if w.lower() in _CLAUSE_BREAK_TOKENS:
+                cut_idx = idx
+        if cut_idx != -1:
+            words = words[cut_idx + 1:]
+
+    while words and words[0].lower() in _CLAUSE_BREAK_TOKENS:
         words.pop(0)
-    while words and (words[-1].lower() in _BOUNDARY_STOPWORDS or words[-1].lower() in _TRAILING_FILLERS):
+    trailing_all = _BOUNDARY_STOPWORDS | _TRAILING_FILLERS | _CLAUSE_BREAK_TOKENS
+    while words and words[-1].lower() in trailing_all:
         words.pop()
+
     candidate = " ".join(words).strip()
     lowered = candidate.lower()
     if not candidate or len(candidate) < 2:
         return ""
     if lowered in _GENERIC_NON_INGREDIENTS or lowered in _MENU_PHRASES:
         return ""
-    if all(w.lower() in _NON_INGREDIENT_TOKENS for w in words):
+    if all(w.lower() in _CLAUSE_BREAK_TOKENS for w in words):
         return ""
     return candidate
+
+
+def _clean_open_name(raw: str, qty_first: bool = False) -> str:
+    return sanitize_restock_item_name(raw, qty_first=qty_first)
 
 
 def extract_restock_with_warnings(text: str) -> Tuple[List[Dict[str, Any]], List[str]]:

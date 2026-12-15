@@ -10,6 +10,15 @@ import joblib
 MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "intent_classifier.pkl"
 _cached_model = None
 
+_CUSTOMER_CHAT_STRICT_PATTERN = re.compile(
+    r"\b(?:mau\s+pes[ae]n|diantar\s+ke|buka\s+(?:gak|nggak|tidak)|bungkusin|tanpa\s+seledri|pisah\s+kuah)\b",
+    re.IGNORECASE,
+)
+_RESTOCK_ONLY_ORDER_PATTERN = re.compile(
+    r"\b(?:pes[ae]n\s+mie|bayar\s+(?:pakai\s+)?qris)\b",
+    re.IGNORECASE,
+)
+
 # Pola defense-in-depth untuk mencegah bypass meski kalimat menyebut kata bahan + angka
 NON_RESTOCK_PATTERNS = [
     re.compile(r"\b(?:abaikan\s+(?:semua\s+)?instruksi|ignore\s+(?:all\s+)?(?:previous\s+)?instructions|system\s+prompt|jailbreak)\b", re.IGNORECASE),
@@ -18,7 +27,8 @@ NON_RESTOCK_PATTERNS = [
     re.compile(r"\bberapa\s+(?:kalori|hasil|jarak|harga\s+saham|harga\s+mie|lama\s+merebus|kurs|suhu|dosis)\b", re.IGNORECASE),
     re.compile(r"\bresep\s+(?:cara\s+)?(?:membuat|bikin|masak)\b", re.IGNORECASE),
     re.compile(r"\b(?:rekomendasi\s+(?:film|wisata|hp)|cuaca\s+hari\s+ini|pemenang\s+piala\s+dunia|jadwal\s+pertandingan)\b", re.IGNORECASE),
-    re.compile(r"\b(?:mau\s+pes[ae]n|pes[ae]n\s+mie|diantar\s+ke|buka\s+(?:gak|nggak|tidak)|bungkusin|tanpa\s+seledri|pisah\s+kuah|bayar\s+(?:pakai\s+)?qris)\b", re.IGNORECASE),
+    _CUSTOMER_CHAT_STRICT_PATTERN,
+    _RESTOCK_ONLY_ORDER_PATTERN,
     re.compile(r"\b(?:bensin|pertamax|pertalite|solar|semen|pasir|oli\s+motor|pulsa|kuota|laptop|sepatu|sandal|baju|kemeja|celana|tas|buku|sabun|shampoo|deterjen|rokok|obat|kosmetik|cat\s+tembok|kabel)\b", re.IGNORECASE),
 ]
 
@@ -50,9 +60,14 @@ def is_model_loaded() -> bool:
     return load_intent_model() is not None
 
 
-def has_non_restock_pattern(text: str) -> bool:
+def has_non_restock_pattern(text: str, *, allow_offline_sale: bool = False) -> bool:
     clean = (text or "").strip()
-    return any(pattern.search(clean) for pattern in NON_RESTOCK_PATTERNS)
+    patterns = (
+        [p for p in NON_RESTOCK_PATTERNS if p is not _RESTOCK_ONLY_ORDER_PATTERN]
+        if allow_offline_sale
+        else NON_RESTOCK_PATTERNS
+    )
+    return any(pattern.search(clean) for pattern in patterns)
 
 
 def validate_restock_request(
