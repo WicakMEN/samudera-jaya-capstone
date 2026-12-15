@@ -14,10 +14,25 @@ export const UPLOADS_DIR = process.env.VERCEL
 
 function parseAllowedOrigins() {
   const raw = process.env.CORS_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173";
-  return raw
+  const list = raw
     .split(",")
-    .map((o) => o.trim())
+    .map((o) => o.trim().replace(/\/+$/, ""))
     .filter(Boolean);
+  const pubUrl = (process.env.PUBLIC_APP_URL || "").trim().replace(/\/+$/, "");
+  if (pubUrl && !list.includes(pubUrl)) {
+    list.push(pubUrl);
+  }
+  return list;
+}
+
+function isOriginAllowed(origin, allowedOrigins) {
+  if (!origin) return true;
+  const clean = origin.replace(/\/+$/, "");
+  if (allowedOrigins.includes("*") || allowedOrigins.includes(clean)) return true;
+  if (process.env.VERCEL && /^https:\/\/samudera-jaya-capstone(?:-[a-z0-9-]+)?\.vercel\.app$/i.test(clean)) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -31,10 +46,10 @@ export function createApp() {
   app.use(
     cors({
       origin(origin, callback) {
-        if (!origin || allowedOrigins.includes("*") || allowedOrigins.includes(origin)) {
+        if (isOriginAllowed(origin, allowedOrigins)) {
           return callback(null, true);
         }
-        return callback(new Error("Origin tidak diizinkan oleh CORS"));
+        return callback(null, false);
       }
     })
   );

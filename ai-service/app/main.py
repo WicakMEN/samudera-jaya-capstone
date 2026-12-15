@@ -69,6 +69,7 @@ app = FastAPI(
     version="0.2.0",
     description="Layanan NLP Ekstraksi Entitas, OCR Nota Belanja (Vision + Fallback), & Guardrails (Tim A26-CS098)",
     lifespan=lifespan,
+    redirect_slashes=False,
 )
 
 origins = [
@@ -118,6 +119,7 @@ def _merge_warnings(*warning_lists: List[str]) -> List[str]:
     return merged
 
 
+@app.get("/")
 @app.get("/api/v1/ai/health")
 def health_check():
     settings = get_ai_settings()

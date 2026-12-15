@@ -34,7 +34,7 @@ Semua komponen dapat dideploy **100% gratis (Rp0/bulan) tanpa kartu kredit**:
    - `CORS_ORIGIN` = `*` *(sementara, ganti ke URL frontend di Langkah 5)*
    - `ADMIN_USERNAME` = `admin`
    - `ADMIN_PASSWORD` = *(password owner pilihan Anda)*
-   - `ADMIN_TOKEN_SECRET` = *(string acak panjang, mis. 32+ karakter)*
+   - `AUTH_SECRET` = *(string acak panjang, mis. 32+ karakter)*
    - *(Opsional)* `GOOGLE_CLIENT_ID`, `SMTP_HOST` (`smtp.gmail.com`), `SMTP_PORT` (`587`), `SMTP_USER`, `SMTP_PASS`
 4. Klik **Deploy** -> salin URL-nya (misal `https://samudera-jaya-api.vercel.app`).
 
@@ -44,7 +44,7 @@ Semua komponen dapat dideploy **100% gratis (Rp0/bulan) tanpa kartu kredit**:
 1. Di Vercel -> **Add New -> Project** -> pilih repo `WicakMEN/samudera-jaya-capstone` lagi.
 2. Atur **Root Directory** = **`frontend`** (Framework: `Vite`, Build: `npm run build`, Output: `dist`).
 3. Tambahkan Environment Variable:
-   - `VITE_API_URL` = `https://<url-backend-vercel>/api/v1`
+   - `VITE_API_BASE_URL` = `https://<url-backend-vercel>/api/v1`
 4. Klik **Deploy** -> salin URL frontend Anda (misal `https://samudera-jaya.vercel.app`).
 
 ---
