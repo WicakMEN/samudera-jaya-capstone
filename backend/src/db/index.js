@@ -33,8 +33,24 @@ export async function initDb() {
     connectionString: url,
     ssl: process.env.DB_SSL === "false" ? false : { rejectUnauthorized: false }
   });
-  const schema = fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8");
-  await pool.query(schema);
+  try {
+    const schema = fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8");
+    await pool.query(schema);
+  } catch (err) {
+    const isConnRefused =
+      err?.code === "ECONNREFUSED" ||
+      (Array.isArray(err?.errors) && err.errors.some((e) => e?.code === "ECONNREFUSED"));
+    if (isConnRefused && process.env.DB_REQUIRED !== "true") {
+      console.warn(
+        "[Samudera Jaya Backend] PERINGATAN: PostgreSQL belum aktif (ECONNREFUSED); berjalan sementara dalam mode in-memory mock. Nyalakan Docker/PostgreSQL lalu restart backend untuk mode PostgreSQL."
+      );
+      await pool.end().catch(() => {});
+      pool = null;
+      useDb = false;
+      return false;
+    }
+    throw err;
+  }
   await pool.query("ALTER TABLE menus ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE");
   await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_phone TEXT");
   await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfillment_type TEXT NOT NULL DEFAULT 'pickup_now'");
