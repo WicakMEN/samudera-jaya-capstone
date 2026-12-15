@@ -109,7 +109,7 @@ function normalizeOrderRow(o, itemsOverride = null) {
     notes: o.notes || "",
     total_amount: Number(o.total_amount || 0),
     items: itemsOverride || o.items || [],
-    created_at: o.created_at
+    created_at: o.created_at instanceof Date ? o.created_at.toISOString() : o.created_at
   };
 }
 
