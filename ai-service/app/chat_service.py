@@ -1394,7 +1394,7 @@ async def _call_chat_llm(
         if provider == "gemini" and gemini_key:
             primary_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
             gemini_models = list(
-                dict.fromkeys([primary_model, "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite"])
+                dict.fromkeys([primary_model, "gemini-3-flash-preview", "gemini-3.5-flash-lite"])
             )
             for model in gemini_models:
                 try:
@@ -1408,7 +1408,7 @@ async def _call_chat_llm(
                         },
                     }
                     headers = {"x-goog-api-key": gemini_key, "Content-Type": "application/json"}
-                    async with httpx.AsyncClient(timeout=20.0) as client:
+                    async with httpx.AsyncClient(timeout=10.0) as client:
                         resp = await client.post(url, headers=headers, json=payload)
                     if resp.status_code >= 400:
                         if llm_meta is not None and resp.status_code in (429, 500, 502, 503, 504):
@@ -2098,6 +2098,40 @@ async def _process_chat_turn_locked(
             action_type="chat",
         )
 
+    if _GREETING_OR_CAPABILITY_RE.search(raw_user_msg) or _GREETING_OR_CAPABILITY_RE.search(clean_msg):
+        asks_regional = bool(
+            is_sundanese_input
+            or re.search(r"\b(?:sunda|jawa|daerah|basa|bahasa)\b", raw_user_msg, re.IGNORECASE)
+        )
+        if asks_regional:
+            reply = (
+                "Tiasa pisan / Bisa banget! Asisten AI Samudera Jaya mendukung Bahasa Sunda, Bahasa Jawa, dan Bahasa Indonesia "
+                "(baik lewat normalisasi lokal maupun model AI). Mangga kirim catatan belanja seperti "
+                "'punten abdi meser tipung 2 kg sareng endog 10 siki', catat penjualan 'aya nu mesen mie ayam 5 porsi', atau cek stok kurang."
+            )
+        else:
+            reply = (
+                "Halo! Ada yang bisa saya bantu untuk operasional Mie Ayam & Bakso Samudera Jaya hari ini? "
+                "Anda bisa catat restock (Bahasa Indonesia maupun Sunda/daerah), catat penjualan kasir, cek stok kurang/ROP, kelola menu & promo, atau ekspor PDF/CSV."
+            )
+        return _finalize_turn(
+            session_id=session_id,
+            user_display=raw_user_msg,
+            reply=reply,
+            intent="greeting",
+            model_used="local_assistant",
+            pending_items=pending_items,
+            pending_action=pending_action,
+            action_card=None,
+            warnings=[],
+            low_stock_reminders=store_ctx["recommendations"],
+            needs_clarification=False,
+            raw_extracted_text=clean_msg,
+            history=history,
+            started_at=t0,
+            action_type="chat",
+        )
+
     # 7. Jalur LLM Chat Planner (kalimat bebas, klarifikasi multi-turn, koreksi, analitik, menu, laporan)
     llm_meta: Dict[str, Any] = {}
     llm_res = await _call_chat_llm(clean_msg, history, pending_items, pending_action, store_ctx, llm_meta=llm_meta)
@@ -2291,40 +2325,6 @@ async def _process_chat_turn_locked(
         )
 
     # 8. Fallback deterministik lokal (jika mode local_only / API sedang 503)
-    if _GREETING_OR_CAPABILITY_RE.search(raw_user_msg) or _GREETING_OR_CAPABILITY_RE.search(clean_msg):
-        asks_regional = bool(
-            is_sundanese_input
-            or re.search(r"\b(?:sunda|jawa|daerah|basa|bahasa)\b", raw_user_msg, re.IGNORECASE)
-        )
-        if asks_regional:
-            reply = (
-                "Tiasa pisan / Bisa banget! Asisten AI Samudera Jaya mendukung Bahasa Sunda, Bahasa Jawa, dan Bahasa Indonesia "
-                "(baik lewat normalisasi lokal maupun model AI). Mangga kirim catatan belanja seperti "
-                "'punten abdi meser tipung 2 kg sareng endog 10 siki', catat penjualan 'aya nu mesen mie ayam 5 porsi', atau cek stok kurang."
-            )
-        else:
-            reply = (
-                "Halo! Ada yang bisa saya bantu untuk operasional Mie Ayam & Bakso Samudera Jaya hari ini? "
-                "Anda bisa catat restock (Bahasa Indonesia maupun Sunda/daerah), catat penjualan kasir, cek stok kurang/ROP, kelola menu & promo, atau ekspor PDF/CSV."
-            )
-        return _finalize_turn(
-            session_id=session_id,
-            user_display=raw_user_msg,
-            reply=reply,
-            intent="greeting",
-            model_used="local_assistant",
-            pending_items=pending_items,
-            pending_action=pending_action,
-            action_card=None,
-            warnings=[],
-            low_stock_reminders=store_ctx["recommendations"],
-            needs_clarification=False,
-            raw_extracted_text=clean_msg,
-            history=history,
-            started_at=t0,
-            action_type="chat",
-        )
-
     if is_idea_request:
         reply = _format_local_business_ideas(store_ctx, clean_msg)
         return _finalize_turn(
