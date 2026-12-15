@@ -748,10 +748,10 @@ export default function AiRestockTab({
       const status = err.response?.status;
       const code = err.response?.data?.error?.code;
       const message = err.response?.data?.error?.message;
-      if (status === 429 || code === "OCR_RATE_LIMITED") {
+      if (status === 429 || status === 503 || code === "OCR_RATE_LIMITED" || code === "AI_TEMPORARILY_BUSY") {
         setChatError({
           kind: "rate",
-          message: message || "Kuota layanan AI sedang penuh. Gunakan form restock manual untuk sementara."
+          message: message || "Server AI sedang padat sementara. Coba kirim ulang sebentar lagi atau gunakan form restock manual."
         });
       } else if (status === 422) {
         setChatError({

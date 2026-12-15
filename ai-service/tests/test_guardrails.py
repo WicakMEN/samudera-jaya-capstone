@@ -1310,6 +1310,40 @@ def test_sunda_translator_hook():
             )
             assert r_down.status_code in (200, 422), r_down.text
 
+    # E. Tanpa INDOBART_API_URL & tanpa Gemini API key: fallback leksikal Sunda + sapaan/kapabilitas bahasa berjalan lokal
+    with _temp_env(GEMINI_API_KEY=None, GROQ_API_KEY=None, INDOBART_API_URL=None, AI_PROVIDER_PREFERENCE="auto"):
+        sid_loc = "pytest-sunda-lexical"
+        client.delete(f"/api/v1/ai/chat/{sid_loc}")
+
+        for q in ("bisa bahasa sunda?", "punten tiasa nyarioos bahasa sunda?"):
+            rq = client.post(
+                "/api/v1/ai/chat",
+                json={"session_id": sid_loc, "message": q, "inventory_context": store_ctx},
+            )
+            assert rq.status_code == 200, f"Expected 200 for '{q}', got {rq.status_code}: {rq.text}"
+            assert rq.json()["data"]["intent"] == "greeting"
+
+        rsun_restock = client.post(
+            "/api/v1/ai/chat",
+            json={
+                "session_id": sid_loc,
+                "message": "punten abdi meser tipung 2 kg sareng endog sapuluh siki",
+                "inventory_context": store_ctx,
+            },
+        )
+        assert rsun_restock.status_code == 200, rsun_restock.text
+        got_sun = [(it["matched_ingredient_name"], it["normalized_quantity"], it["normalized_unit"]) for it in rsun_restock.json()["data"]["items"]]
+        assert got_sun == [("Tepung Terigu", 2000, "gram"), ("Telur", 10, "butir")], got_sun
+
+        rsun_sale = client.post(
+            "/api/v1/ai/chat",
+            json={"session_id": sid_loc, "message": "aya nu mesen mie ayam 5 porsi", "inventory_context": store_ctx},
+        )
+        assert rsun_sale.status_code == 200, rsun_sale.text
+        assert rsun_sale.json()["data"]["intent"] == "offline_sale"
+        assert rsun_sale.json()["data"]["action_card"]["items"][0]["menu_name"] == "Mie Ayam"
+        assert rsun_sale.json()["data"]["action_card"]["items"][0]["quantity"] == 5
+
 
 if __name__ == "__main__":
     test_health_check()

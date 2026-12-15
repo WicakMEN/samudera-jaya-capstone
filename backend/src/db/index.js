@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { Pool as NeonPool, neonConfig } from "@neondatabase/serverless";
 import {
   SEED_INGREDIENTS,
   SEED_MENUS,
@@ -12,6 +13,9 @@ import {
 import { hashPassword } from "../utils/auth.js";
 
 const { Pool } = pg;
+if (typeof globalThis.WebSocket === "function") {
+  neonConfig.webSocketConstructor = globalThis.WebSocket;
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -29,20 +33,26 @@ export async function initDb() {
     useDb = false;
     return false;
   }
-  pool = new Pool({
-    connectionString: url,
-    ssl: process.env.DB_SSL === "false" ? false : { rejectUnauthorized: false }
-  });
+  const isNeon = /\.neon\.tech\b/i.test(url) || process.env.DB_DRIVER === "neon";
+  pool = isNeon
+    ? new NeonPool({ connectionString: url })
+    : new Pool({
+        connectionString: url,
+        connectionTimeoutMillis: process.env.DB_REQUIRED === "true" ? 15000 : 4000,
+        ssl: process.env.DB_SSL === "false" ? false : { rejectUnauthorized: false }
+      });
   try {
     const schema = fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8");
     await pool.query(schema);
   } catch (err) {
-    const isConnRefused =
-      err?.code === "ECONNREFUSED" ||
-      (Array.isArray(err?.errors) && err.errors.some((e) => e?.code === "ECONNREFUSED"));
-    if (isConnRefused && process.env.DB_REQUIRED !== "true") {
+    const offlineCodes = new Set(["ECONNREFUSED", "ETIMEDOUT", "ENETUNREACH", "ENOTFOUND", "EHOSTUNREACH"]);
+    const isDbUnreachable =
+      offlineCodes.has(err?.code) ||
+      /timeout|terminated/i.test(String(err?.message || "")) ||
+      (Array.isArray(err?.errors) && err.errors.some((e) => offlineCodes.has(e?.code)));
+    if (isDbUnreachable && process.env.DB_REQUIRED !== "true") {
       console.warn(
-        "[Samudera Jaya Backend] PERINGATAN: PostgreSQL belum aktif (ECONNREFUSED); berjalan sementara dalam mode in-memory mock. Nyalakan Docker/PostgreSQL lalu restart backend untuk mode PostgreSQL."
+        `[Samudera Jaya Backend] PERINGATAN: PostgreSQL tidak terjangkau (${err?.code || "network"}); berjalan sementara dalam mode in-memory mock.`
       );
       await pool.end().catch(() => {});
       pool = null;
