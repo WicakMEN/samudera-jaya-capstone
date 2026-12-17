@@ -286,10 +286,47 @@ export function buildSalesCsv(orders) {
 
 function pdfEscapeText(text) {
   return String(text ?? "")
-    .replace(/[^\x20-\x7E]/g, "?")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, "-")
+    .replace(/\u2022/g, "*")
+    .replace(/\u2192/g, "->")
+    .replace(/\u00D7/g, "x")
+    .replace(/\u2264/g, "<=")
+    .replace(/\u2265/g, ">=")
+    .replace(/[^\x20-\x7E]/g, " ")
+    .replace(/\s+/g, " ")
     .replace(/\\/g, "\\\\")
     .replace(/\(/g, "\\(")
     .replace(/\)/g, "\\)");
+}
+
+function wrapPdfLines(text, maxChars = 92) {
+  const clean = String(text ?? "")
+    .replace(/\r/g, "")
+    .split("\n");
+  const out = [];
+  for (const para of clean) {
+    const trimmed = para.trim();
+    if (!trimmed) {
+      out.push("");
+      continue;
+    }
+    const words = trimmed.split(/\s+/);
+    let line = "";
+    for (const w of words) {
+      if (!line) {
+        line = w.length > maxChars ? `${w.slice(0, maxChars - 1)}-` : w;
+      } else if (line.length + 1 + w.length <= maxChars) {
+        line = `${line} ${w}`;
+      } else {
+        out.push(line);
+        line = w.length > maxChars ? `${w.slice(0, maxChars - 1)}-` : w;
+      }
+    }
+    if (line) out.push(line);
+  }
+  return out;
 }
 
 function formatRupiah(amount) {
@@ -764,4 +801,360 @@ export function buildPromosReportPdf(promos) {
     rows: promos,
     emptyText: "Belum ada promo atau iklan terdaftar."
   });
+}
+
+export function formatWibTimestamp(date = new Date()) {
+  const wib = new Date(date.getTime() + 7 * 60 * 60 * 1000);
+  return `${wib.toISOString().slice(0, 19).replace("T", " ")} WIB`;
+}
+
+/**
+ * Menghasilkan dokumen PDF 1.4 kustom multi-halaman buatan Asisten AI (metrik KPI,
+ * bagian narasi + poin analisis, tabel data dinamis 2-6 kolom, dan rekomendasi aksi).
+ */
+export function buildCustomAiDocumentPdf(doc = {}) {
+  const PAGE_W = 595.28;
+  const PAGE_H = 841.89;
+  const MARGIN_X = 40;
+  const CONTENT_W = PAGE_W - MARGIN_X * 2;
+  const BOTTOM_LIMIT = 776;
+
+  const title = clipText(String(doc.title || "Laporan Kustom AI - UMKM Samudera Jaya").trim(), 66);
+  const subtitle = clipText(
+    String(doc.subtitle || "Disusun otomatis oleh Asisten AI Operasional dari data live Samudera Jaya").trim(),
+    96
+  );
+  const summaryMetrics = Array.isArray(doc.summary_metrics)
+    ? doc.summary_metrics
+        .filter((m) => m && (m.label || m.value))
+        .slice(0, 6)
+    : [];
+  const sections = Array.isArray(doc.sections) ? doc.sections.slice(0, 12) : [];
+  const tableObj = doc.table && typeof doc.table === "object" ? doc.table : null;
+  const tableCols = Array.isArray(tableObj?.columns)
+    ? tableObj.columns.map((c) => String(c ?? "").trim()).filter(Boolean).slice(0, 6)
+    : [];
+  const tableRows = Array.isArray(tableObj?.rows)
+    ? tableObj.rows.filter((r) => Array.isArray(r) && r.length > 0).slice(0, 120)
+    : [];
+  const recommendations = Array.isArray(doc.recommendations)
+    ? doc.recommendations.map((r) => String(r ?? "").trim()).filter(Boolean).slice(0, 12)
+    : [];
+
+  const pages = [];
+  let cmds = [];
+  let curY = 40;
+
+  const py = (top) => (PAGE_H - top).toFixed(2);
+  const drawText = (x, top, txt, size = 9, bold = false, rgb = "0.08 0.08 0.10") => {
+    const font = bold ? "/F2" : "/F1";
+    cmds.push(`BT ${font} ${size} Tf ${rgb} rg 1 0 0 1 ${Number(x).toFixed(2)} ${py(top)} Tm (${pdfEscapeText(txt)}) Tj ET`);
+  };
+
+  const startPage = (isFirst) => {
+    cmds = [];
+    if (isFirst) {
+      // Samudera Crimson Brand Header Band
+      cmds.push("0.85 0.15 0.11 rg");
+      cmds.push(`${MARGIN_X} ${PAGE_H - 102} ${CONTENT_W} 62 re f`);
+      drawText(MARGIN_X + 14, 56, "AI-GENERATED REPORT  |  UMKM SAMUDERA JAYA", 7.6, true, "1 0.89 0.88");
+      drawText(MARGIN_X + 14, 74, title, 13.5, true, "1 1 1");
+      drawText(MARGIN_X + 14, 91, subtitle, 8.6, false, "1 0.94 0.93");
+      curY = 114;
+      drawText(MARGIN_X, curY, `Waktu Cetak: ${formatWibTimestamp()}  |  Sumber: Data Live Database Neon PostgreSQL`, 7.6, false, "0.42 0.45 0.50");
+      curY += 14;
+    } else {
+      cmds.push("0.85 0.15 0.11 rg");
+      cmds.push(`${MARGIN_X} ${PAGE_H - 66} ${CONTENT_W} 26 re f`);
+      drawText(MARGIN_X + 12, 57, `${title} (Lanjutan)`, 9.5, true, "1 1 1");
+      curY = 84;
+    }
+  };
+
+  const flushPage = () => {
+    pages.push(cmds);
+  };
+
+  const ensureSpace = (neededH) => {
+    if (curY + neededH > BOTTOM_LIMIT) {
+      flushPage();
+      startPage(false);
+    }
+  };
+
+  startPage(true);
+
+  // 1. Summary KPI Metric Cards (up to 3 per row)
+  if (summaryMetrics.length > 0) {
+    const perRow = Math.min(3, summaryMetrics.length);
+    const gap = 8;
+    const cardW = (CONTENT_W - gap * (perRow - 1)) / perRow;
+    const cardH = 40;
+    for (let i = 0; i < summaryMetrics.length; i += perRow) {
+      ensureSpace(cardH + 10);
+      const rowMetrics = summaryMetrics.slice(i, i + perRow);
+      rowMetrics.forEach((m, idx) => {
+        const cx = MARGIN_X + idx * (cardW + gap);
+        cmds.push("0.98 0.98 0.99 rg 0.86 0.88 0.91 RG 0.8 w");
+        cmds.push(`${cx.toFixed(2)} ${PAGE_H - (curY + cardH)} ${cardW.toFixed(2)} ${cardH} re B`);
+        cmds.push("0.85 0.15 0.11 rg");
+        cmds.push(`${cx.toFixed(2)} ${PAGE_H - (curY + cardH)} 3.5 ${cardH} re f`);
+        drawText(cx + 10, curY + 14, clipText(m.label || "-", 28), 7.5, false, "0.40 0.44 0.50");
+        drawText(cx + 10, curY + 30, clipText(m.value || "-", 24), 10.5, true, "0.08 0.08 0.10");
+      });
+      curY += cardH + 8;
+    }
+    curY += 4;
+  }
+
+  // 2. Narrative Sections (Heading + Paragraphs + Bullets)
+  for (const sec of sections) {
+    if (!sec || typeof sec !== "object") continue;
+    const heading = String(sec.heading || "").trim();
+    const paragraphs = Array.isArray(sec.paragraphs) ? sec.paragraphs.map((p) => String(p ?? "").trim()).filter(Boolean) : [];
+    const bullets = Array.isArray(sec.bullets) ? sec.bullets.map((b) => String(b ?? "").trim()).filter(Boolean) : [];
+
+    if (heading) {
+      ensureSpace(28);
+      cmds.push("0.99 0.95 0.95 rg");
+      cmds.push(`${MARGIN_X} ${PAGE_H - (curY + 19)} ${CONTENT_W} 19 re f`);
+      cmds.push("0.85 0.15 0.11 rg");
+      cmds.push(`${MARGIN_X} ${PAGE_H - (curY + 19)} 3 19 re f`);
+      drawText(MARGIN_X + 10, curY + 13, clipText(heading, 82), 9.6, true, "0.60 0.10 0.10");
+      curY += 25;
+    }
+
+    for (const para of paragraphs) {
+      const wrapped = wrapPdfLines(para, 96);
+      for (const line of wrapped) {
+        ensureSpace(14);
+        if (line) drawText(MARGIN_X + 4, curY + 9, line, 8.6, false, "0.18 0.20 0.24");
+        curY += 12.5;
+      }
+      curY += 4;
+    }
+
+    for (const bullet of bullets) {
+      const wrapped = wrapPdfLines(bullet, 90);
+      wrapped.forEach((line, idx) => {
+        ensureSpace(13);
+        const prefix = idx === 0 ? "* " : "  ";
+        drawText(MARGIN_X + 10, curY + 9, `${prefix}${line}`, 8.5, false, "0.14 0.16 0.20");
+        curY += 12.2;
+      });
+      curY += 2;
+    }
+    curY += 4;
+  }
+
+  // 3. Dynamic AI-Generated Table (2-6 columns, auto column spacing + pagination)
+  if (tableCols.length > 0) {
+    const tTitle = String(tableObj?.title || "Tabel Data Rinci").trim();
+    ensureSpace(58);
+    drawText(MARGIN_X, curY + 11, clipText(tTitle, 84), 10, true, "0.08 0.08 0.10");
+    curY += 17;
+
+    const colW = CONTENT_W / tableCols.length;
+    const maxCharsPerCol = Math.max(10, Math.floor((colW - 10) / 4.5));
+
+    const drawTableHeader = () => {
+      cmds.push("0.10 0.11 0.14 rg");
+      cmds.push(`${MARGIN_X} ${PAGE_H - (curY + 21)} ${CONTENT_W} 21 re f`);
+      tableCols.forEach((colName, cIdx) => {
+        const cx = MARGIN_X + cIdx * colW + 6;
+        drawText(cx, curY + 14, clipText(colName, maxCharsPerCol), 8, true, "1 1 1");
+      });
+      curY += 21;
+    };
+
+    drawTableHeader();
+
+    if (tableRows.length === 0) {
+      cmds.push("0.88 0.90 0.94 RG 0.5 w");
+      cmds.push(`${MARGIN_X} ${PAGE_H - (curY + 24)} ${CONTENT_W} 24 re S`);
+      drawText(MARGIN_X + 8, curY + 15, "Tidak ada baris data pada tabel ini.", 8.2, false, "0.42 0.45 0.50");
+      curY += 28;
+    } else {
+      tableRows.forEach((row, rIdx) => {
+        if (curY + 22 > BOTTOM_LIMIT) {
+          flushPage();
+          startPage(false);
+          drawTableHeader();
+        }
+        if (rIdx % 2 === 1) {
+          cmds.push("0.97 0.98 0.99 rg");
+          cmds.push(`${MARGIN_X} ${PAGE_H - (curY + 20)} ${CONTENT_W} 20 re f`);
+        }
+        cmds.push("0.88 0.90 0.94 RG 0.45 w");
+        cmds.push(`${MARGIN_X} ${PAGE_H - (curY + 20)} ${CONTENT_W} 20 re S`);
+
+        tableCols.forEach((_, cIdx) => {
+          const cellVal = row[cIdx] !== undefined && row[cIdx] !== null ? String(row[cIdx]) : "-";
+          const cx = MARGIN_X + cIdx * colW + 6;
+          drawText(cx, curY + 13.5, clipText(cellVal, maxCharsPerCol), 7.8, cIdx === 0, "0.12 0.14 0.18");
+        });
+        curY += 20;
+      });
+      curY += 10;
+    }
+  }
+
+  // 4. Highlighted Recommendations Box
+  if (recommendations.length > 0) {
+    const recWrapped = [];
+    for (const r of recommendations) {
+      const lines = wrapPdfLines(r, 88);
+      lines.forEach((l, idx) => recWrapped.push(idx === 0 ? `> ${l}` : `  ${l}`));
+    }
+    const estH = 26 + recWrapped.length * 12.5 + 10;
+    ensureSpace(Math.min(estH, 160));
+    cmds.push("0.93 0.99 0.95 rg 0.65 0.90 0.74 RG 0.8 w");
+    const boxH = Math.min(estH, BOTTOM_LIMIT - curY);
+    cmds.push(`${MARGIN_X} ${PAGE_H - (curY + boxH)} ${CONTENT_W} ${boxH} re B`);
+    drawText(MARGIN_X + 12, curY + 15, "Rekomendasi & Langkah Tindak Lanjut AI", 9.2, true, "0.08 0.45 0.22");
+    let ry = curY + 30;
+    for (const line of recWrapped) {
+      if (ry + 12 > BOTTOM_LIMIT) {
+        flushPage();
+        startPage(false);
+        ry = curY + 12;
+      }
+      drawText(MARGIN_X + 12, ry, line, 8.3, false, "0.10 0.28 0.16");
+      ry += 12.5;
+    }
+    curY = ry + 8;
+  }
+
+  flushPage();
+
+  // Add footer page numbers to every generated page
+  const totalPages = pages.length;
+  const pageStreams = pages.map((pageCmds, pIdx) => {
+    const footer = [
+      `0.85 0.87 0.90 RG 0.5 w ${MARGIN_X} ${(PAGE_H - 796).toFixed(2)} m ${(PAGE_W - MARGIN_X).toFixed(2)} ${(PAGE_H - 796).toFixed(2)} l S`,
+      `BT /F1 7.6 Tf 0.42 0.45 0.50 rg 1 0 0 1 ${MARGIN_X} ${(PAGE_H - 812).toFixed(2)} Tm (${pdfEscapeText("Samudera Jaya AI Operational Report | Dokumen Dihasilkan Otomatis dari Data Live")}) Tj ET`,
+      `BT /F2 7.6 Tf 0.20 0.22 0.26 rg 1 0 0 1 ${(PAGE_W - MARGIN_X - 78).toFixed(2)} ${(PAGE_H - 812).toFixed(2)} Tm (${pdfEscapeText(`Halaman ${pIdx + 1} / ${totalPages}`)}) Tj ET`
+    ];
+    return [...pageCmds, ...footer].join("\n");
+  });
+
+  const objects = [];
+  const addObj = (content) => {
+    objects.push(content);
+    return objects.length;
+  };
+  const catId = addObj("");
+  const pagesId = addObj("");
+  const f1Id = addObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+  const f2Id = addObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+
+  const pageIds = pageStreams.map((streamStr) => {
+    const len = Buffer.byteLength(streamStr, "latin1");
+    const cId = addObj(`<< /Length ${len} >>\nstream\n${streamStr}\nendstream`);
+    return addObj(
+      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 ${f1Id} 0 R /F2 ${f2Id} 0 R >> >> /Contents ${cId} 0 R >>`
+    );
+  });
+
+  objects[catId - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`;
+  objects[pagesId - 1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageIds.length} >>`;
+
+  const parts = ["%PDF-1.4\n"];
+  const offsets = [0];
+  let byteLen = Buffer.byteLength(parts[0], "latin1");
+  objects.forEach((obj, idx) => {
+    offsets.push(byteLen);
+    const block = `${idx + 1} 0 obj\n${obj}\nendobj\n`;
+    parts.push(block);
+    byteLen += Buffer.byteLength(block, "latin1");
+  });
+
+  const xrefOffset = byteLen;
+  parts.push(`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`);
+  for (let i = 1; i <= objects.length; i += 1) {
+    parts.push(`${String(offsets[i]).padStart(10, "0")} 00000 n \n`);
+  }
+  parts.push(`trailer\n<< /Size ${objects.length + 1} /Root ${catId} 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`);
+
+  return Buffer.from(parts.join(""), "latin1");
+}
+
+/**
+ * Menghasilkan file CSV (UTF-8 BOM, siap buka di Microsoft Excel) dari dokumen kustom AI.
+ */
+export function buildCustomAiDocumentCsv(doc = {}) {
+  const lines = [];
+  const tableObj = doc.table && typeof doc.table === "object" ? doc.table : null;
+  const cols = Array.isArray(tableObj?.columns)
+    ? tableObj.columns.map((c) => String(c ?? "").trim()).filter(Boolean)
+    : [];
+  const rows = Array.isArray(tableObj?.rows)
+    ? tableObj.rows.filter((r) => Array.isArray(r) && r.length > 0)
+    : [];
+
+  if (cols.length > 0) {
+    lines.push(cols.map(escapeCsvCell).join(","));
+    for (const r of rows) {
+      lines.push(cols.map((_, idx) => escapeCsvCell(r[idx] ?? "")).join(","));
+    }
+  } else {
+    lines.push(["Bagian", "Judul / Metrik", "Isi / Nilai"].map(escapeCsvCell).join(","));
+    for (const m of Array.isArray(doc.summary_metrics) ? doc.summary_metrics : []) {
+      lines.push(["METRIK", m.label || "", m.value || ""].map(escapeCsvCell).join(","));
+    }
+    for (const s of Array.isArray(doc.sections) ? doc.sections : []) {
+      const content = [...(s.paragraphs || []), ...(s.bullets || []).map((b) => `- ${b}`)].join(" | ");
+      lines.push(["ANALISIS", s.heading || "", content].map(escapeCsvCell).join(","));
+    }
+    for (const rec of Array.isArray(doc.recommendations) ? doc.recommendations : []) {
+      lines.push(["REKOMENDASI", "Saran Aksi", rec].map(escapeCsvCell).join(","));
+    }
+  }
+
+  return `\uFEFF${lines.join("\n")}`;
+}
+
+/**
+ * Menghasilkan teks Markdown / WhatsApp rapi dari dokumen kustom AI.
+ */
+export function buildCustomAiDocumentMarkdown(doc = {}) {
+  const out = [];
+  out.push(`# ${doc.title || "Laporan Kustom AI — Samudera Jaya"}`);
+  if (doc.subtitle) out.push(`_${doc.subtitle}_`);
+  out.push(`Dicetak: ${formatWibTimestamp()}`);
+  out.push("");
+
+  if (Array.isArray(doc.summary_metrics) && doc.summary_metrics.length > 0) {
+    out.push("## Ringkasan Metrik");
+    for (const m of doc.summary_metrics) {
+      out.push(`- **${m.label}:** ${m.value}`);
+    }
+    out.push("");
+  }
+
+  for (const s of Array.isArray(doc.sections) ? doc.sections : []) {
+    if (s.heading) out.push(`## ${s.heading}`);
+    for (const p of s.paragraphs || []) out.push(String(p));
+    for (const b of s.bullets || []) out.push(`- ${b}`);
+    out.push("");
+  }
+
+  const cols = Array.isArray(doc.table?.columns) ? doc.table.columns : [];
+  const rows = Array.isArray(doc.table?.rows) ? doc.table.rows : [];
+  if (cols.length > 0) {
+    out.push(`## ${doc.table.title || "Tabel Data"}`);
+    out.push(`| ${cols.join(" | ")} |`);
+    out.push(`| ${cols.map(() => "---").join(" | ")} |`);
+    for (const r of rows) {
+      out.push(`| ${cols.map((_, i) => String(r[i] ?? "-").replace(/\|/g, "/")).join(" | ")} |`);
+    }
+    out.push("");
+  }
+
+  if (Array.isArray(doc.recommendations) && doc.recommendations.length > 0) {
+    out.push("## Rekomendasi Aksi");
+    doc.recommendations.forEach((rec, i) => out.push(`${i + 1}. ${rec}`));
+  }
+
+  return out.join("\n");
 }

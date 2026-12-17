@@ -217,6 +217,8 @@ export default function DashboardPage() {
           menus={menus}
           promos={promos}
           ingredients={ingredients}
+          orders={orders}
+          recipes={recipes}
           analytics={analytics}
           recommendations={analytics?.restock_recommendations || []}
           stockLogs={stockLogs}

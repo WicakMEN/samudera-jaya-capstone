@@ -930,4 +930,79 @@ describe("Integration Tests — Backend REST API (/api/v1/*)", () => {
     const mailRows = (await mailList.json()).data;
     assert.ok(mailRows.length >= 4, "Expected welcome, order receipt, password reset, Google welcome, and test emails logged");
   });
+
+  test("Custom AI-generated document export endpoint renders multi-section PDF, Excel UTF-8 CSV, and Markdown", async () => {
+    const sampleDoc = {
+      title: "Laporan Penjualan Hari Ini & Strategi Besok",
+      subtitle: "Disusun otomatis oleh Asisten AI dari data live Neon",
+      filename_slug: "penjualan-hari-ini-strategi",
+      summary_metrics: [
+        { label: "Omzet Hari Ini", value: "Rp275.000" },
+        { label: "Total Porsi", value: "21 porsi" },
+        { label: "Menu Terlaris", value: "Mie Ayam (12)" },
+        { label: "Stok Kritis", value: "1 bahan" }
+      ],
+      sections: [
+        {
+          heading: "Ringkasan Performa Harian",
+          paragraphs: ["Penjualan didominasi Mie Ayam saat jam makan siang dengan rasio QRIS meningkat 18%."],
+          bullets: ["Mie Ayam terjual 12 porsi", "Es Teh Manis terjual 9 porsi"]
+        }
+      ],
+      table: {
+        title: "Rincian Menu Terjual Hari Ini",
+        columns: ["Nama Menu", "Porsi", "Omzet", "Status"],
+        rows: [
+          ["Mie Ayam", "12 porsi", "Rp132.000", "Terlaris"],
+          ["Mie Bakso Kuah", "6 porsi", "Rp90.000", "Stabil"],
+          ["Es Teh Manis", "9 porsi", "Rp36.000", "Pendamping"]
+        ]
+      },
+      recommendations: [
+        "Siapkan ekstra 2 kg Mie Basah untuk jam makan siang besok.",
+        "Pasang promo bundle Mie Ayam + Es Teh Manis untuk meningkatkan AOV."
+      ]
+    };
+
+    const unauth = await fetch(`${baseUrl}/reports/custom-export`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ document: sampleDoc, format: "pdf" })
+    });
+    assert.equal(unauth.status, 401);
+
+    const pdfRes = await fetch(`${baseUrl}/reports/custom-export`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ document: sampleDoc, format: "pdf" })
+    });
+    assert.equal(pdfRes.status, 200);
+    assert.match(pdfRes.headers.get("content-type"), /application\/pdf/);
+    const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
+    assert.equal(pdfBuf.subarray(0, 8).toString("latin1"), "%PDF-1.4");
+    assert.ok(pdfBuf.length > 1200, "Custom AI PDF should have non-trivial rendered content");
+
+    const csvRes = await fetch(`${baseUrl}/reports/custom-export`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ document: sampleDoc, format: "csv" })
+    });
+    assert.equal(csvRes.status, 200);
+    assert.match(csvRes.headers.get("content-type"), /text\/csv/);
+    const csvBuf = Buffer.from(await csvRes.arrayBuffer());
+    assert.deepEqual([...csvBuf.subarray(0, 3)], [0xef, 0xbb, 0xbf], "CSV should include UTF-8 BOM bytes for Excel");
+    const csvText = csvBuf.subarray(3).toString("utf8");
+    assert.match(csvText, /Nama Menu,Porsi,Omzet,Status/);
+    assert.match(csvText, /Mie Ayam,12 porsi/);
+
+    const mdRes = await fetch(`${baseUrl}/reports/custom-export`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ document: sampleDoc, format: "md" })
+    });
+    assert.equal(mdRes.status, 200);
+    const mdText = await mdRes.text();
+    assert.match(mdText, /# Laporan Penjualan Hari Ini/);
+    assert.match(mdText, /\| Nama Menu \| Porsi \| Omzet \| Status \|/);
+  });
 });

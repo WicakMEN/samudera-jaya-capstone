@@ -5,8 +5,10 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  Copy,
   Download,
   ExternalLink,
+  FileSpreadsheet,
   FileText,
   Globe,
   ImagePlus,
@@ -29,6 +31,7 @@ import {
   clearAiChatSession,
   clearAiPendingDraft,
   clearAiLogs,
+  downloadCustomAiDocument,
   downloadReport,
   fetchAiChatSession,
   fetchAiLogs,
@@ -139,6 +142,8 @@ export default function AiRestockTab({
   menus = [],
   promos = [],
   ingredients = [],
+  orders = [],
+  recipes = {},
   analytics = null,
   recommendations = [],
   stockLogs = [],
@@ -371,6 +376,8 @@ export default function AiRestockTab({
           }
         : {},
       recommendations: (recommendations || []).slice(0, 12),
+      orders_count: Array.isArray(orders) ? orders.length : 0,
+      recipes_count: recipes && typeof recipes === "object" ? Object.keys(recipes).length : 0,
       recent_logs: (stockLogs || []).slice(0, 10).map((l) => ({
         ingredient_name: l.ingredient_name,
         type: l.type,
@@ -401,6 +408,55 @@ export default function AiRestockTab({
       notify?.("error", err.response?.data?.error?.message || `Gagal mengunduh laporan ${fmt.toUpperCase()}.`);
     } finally {
       setDownloadingKey("");
+    }
+  }
+
+  async function handleDownloadCustomDoc(docCard, formatOverride) {
+    const fmt = formatOverride || docCard?.recommended_format || "pdf";
+    const key = `custom-${docCard?.filename_slug || "doc"}-${fmt}`;
+    try {
+      setDownloadingKey(key);
+      const fname = await downloadCustomAiDocument(docCard, fmt);
+      notify?.("success", `Dokumen kustom AI '${fname}' berhasil diunduh.`);
+    } catch (err) {
+      notify?.("error", err.response?.data?.error?.message || `Gagal mengekspor dokumen kustom ${fmt.toUpperCase()}.`);
+    } finally {
+      setDownloadingKey("");
+    }
+  }
+
+  async function handleCopyCustomDocText(docCard) {
+    const lines = [];
+    lines.push(`*${docCard?.title || "Dokumen Kustom AI - Samudera Jaya"}*`);
+    if (docCard?.subtitle) lines.push(docCard.subtitle);
+    lines.push("");
+    if (Array.isArray(docCard?.summary_metrics) && docCard.summary_metrics.length > 0) {
+      lines.push("*Ringkasan Utama:*");
+      docCard.summary_metrics.forEach((m) => lines.push(`• ${m.label}: ${m.value}`));
+      lines.push("");
+    }
+    (docCard?.sections || []).forEach((sec) => {
+      if (sec.heading) lines.push(`*${sec.heading}*`);
+      (sec.paragraphs || []).forEach((p) => lines.push(p));
+      (sec.bullets || []).forEach((b) => lines.push(`- ${b}`));
+      lines.push("");
+    });
+    if (docCard?.table?.columns?.length && docCard?.table?.rows?.length) {
+      lines.push(`*${docCard.table.title || "Rincian Tabel"}*`);
+      lines.push(docCard.table.columns.join(" | "));
+      docCard.table.rows.forEach((row) => lines.push(row.join(" | ")));
+      lines.push("");
+    }
+    if (Array.isArray(docCard?.recommendations) && docCard.recommendations.length > 0) {
+      lines.push("*Rekomendasi Aksi:*");
+      docCard.recommendations.forEach((r, i) => lines.push(`${i + 1}. ${r}`));
+    }
+    const text = lines.join("\n").trim();
+    try {
+      await navigator.clipboard.writeText(text);
+      notify?.("success", "Isi dokumen kustom AI berhasil disalin (siap tempel ke WhatsApp/Docs).");
+    } catch {
+      notify?.("info", "Salin otomatis tidak diizinkan browser; gunakan tombol Unduh PDF atau CSV.");
     }
   }
 
@@ -728,7 +784,7 @@ export default function AiRestockTab({
         }
         if (
           Array.isArray(data.items) &&
-          !["inventory_query", "report_export", "menu_create", "menu_update", "menu_photo", "promo_create", "promo_update", "offline_sale", "business_ideas", "web_research"].includes(data.intent)
+          !["inventory_query", "report_export", "custom_document", "menu_create", "menu_update", "menu_photo", "promo_create", "promo_update", "offline_sale", "business_ideas", "web_research"].includes(data.intent)
         ) {
           if (data.items.length > 0) {
             setDraft(buildDraftFromItems(data.items, ingredients));
@@ -1026,7 +1082,7 @@ export default function AiRestockTab({
               )}
             </div>
             <p className="text-xs text-[#525252] mt-0.5">
-              Restock pintar, tambah/ubah harga/foto menu, tanya analitik, dan cetak laporan PDF/CSV langsung dari chat.
+              Tanya penjualan live hari ini, restock pintar, kelola menu &amp; promo, hingga generate &amp; ekspor dokumen PDF/CSV kustom bebas.
             </p>
           </div>
         </div>
@@ -1103,12 +1159,12 @@ export default function AiRestockTab({
                 <p className="whitespace-pre-line leading-relaxed">{proactiveWelcome}</p>
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   {[
+                    "Apa aja menu yang terjual hari ini?",
+                    "Buatkan PDF laporan penjualan hari ini & strategi besok",
+                    "Ekspor CSV kebutuhan bahan untuk 50 porsi Mie Ayam",
+                    "Buatkan PDF rencana promo weekend & caption WA",
                     "Cek stok menipis",
-                    "Ide promo & bundling hari ini",
-                    "Cari referensi promo mie ayam di internet",
-                    "Buat promo diskon 15% untuk Mie Ayam",
-                    "Cetak PDF daftar menu",
-                    "Cetak PDF stok kurang"
+                    "Cari referensi promo mie ayam di internet"
                   ].map((prompt) => (
                     <button
                       key={prompt}
@@ -1179,6 +1235,138 @@ export default function AiRestockTab({
                           >
                             <Download className="w-3.5 h-3.5" aria-hidden="true" />
                             {downloadingKey === `${m.action_card.report_type}-csv` ? "Mengunduh..." : "Unduh CSV"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {!isUser && m.action_card?.kind === "custom_document" && (
+                      <div className="rounded-xl border border-[#FECACA] bg-gradient-to-b from-[#FFFDFD] to-[#FAFAFA] p-3.5 space-y-3 mt-1.5">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[#B91C1C] bg-[#FEE2E2] px-2 py-0.5 rounded-full mb-1">
+                              <Sparkles className="w-3 h-3" aria-hidden="true" />
+                              Dokumen Kustom AI (Data Live)
+                            </div>
+                            <p className="font-bold text-sm text-[#171717] leading-snug">{m.action_card.title}</p>
+                            {m.action_card.subtitle && (
+                              <p className="text-xs text-[#525252] mt-0.5">{m.action_card.subtitle}</p>
+                            )}
+                          </div>
+                          <StatusChip tone="success">Siap Ekspor</StatusChip>
+                        </div>
+
+                        {Array.isArray(m.action_card.summary_metrics) && m.action_card.summary_metrics.length > 0 && (
+                          <div className="grid grid-cols-2 gap-2">
+                            {m.action_card.summary_metrics.slice(0, 4).map((metric, mi) => (
+                              <div key={mi} className="rounded-lg bg-white border border-[#EBEBEB] px-2.5 py-2">
+                                <p className="text-[10px] font-semibold uppercase tracking-wide text-[#737373] truncate">
+                                  {metric.label}
+                                </p>
+                                <p className="text-xs font-bold text-[#171717] mt-0.5 truncate">{metric.value}</p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {Array.isArray(m.action_card.sections) && m.action_card.sections.length > 0 && (
+                          <div className="space-y-2">
+                            {m.action_card.sections.slice(0, 3).map((sec, si) => (
+                              <div key={si} className="rounded-lg bg-white border border-[#EFEFEF] px-3 py-2 text-xs space-y-1">
+                                {sec.heading && <p className="font-semibold text-[#171717]">{sec.heading}</p>}
+                                {(sec.paragraphs || []).slice(0, 2).map((p, pi) => (
+                                  <p key={pi} className="text-[#404040] leading-relaxed">{p}</p>
+                                ))}
+                                {Array.isArray(sec.bullets) && sec.bullets.length > 0 && (
+                                  <ul className="list-disc pl-4 space-y-0.5 text-[#404040]">
+                                    {sec.bullets.slice(0, 4).map((b, bi) => (
+                                      <li key={bi}>{b}</li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {m.action_card.table?.columns?.length > 0 && m.action_card.table?.rows?.length > 0 && (
+                          <div className="rounded-lg border border-[#E5E5E5] bg-white overflow-hidden">
+                            <div className="px-2.5 py-1.5 bg-[#F5F5F5] border-b border-[#E5E5E5] flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-semibold text-[#171717] truncate">
+                                {m.action_card.table.title || "Tabel Data Kustom"}
+                              </span>
+                              <span className="text-[10px] text-[#737373] shrink-0">
+                                {m.action_card.table.rows.length} baris
+                              </span>
+                            </div>
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left text-[11px] border-collapse">
+                                <thead>
+                                  <tr className="bg-[#1F2937] text-white">
+                                    {m.action_card.table.columns.map((col, ci) => (
+                                      <th key={ci} className="px-2 py-1.5 font-semibold whitespace-nowrap">
+                                        {col}
+                                      </th>
+                                    ))}
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {m.action_card.table.rows.slice(0, 8).map((row, ri) => (
+                                    <tr key={ri} className={ri % 2 === 1 ? "bg-[#FAFAFA]" : "bg-white"}>
+                                      {m.action_card.table.columns.map((_, ci) => (
+                                        <td key={ci} className="px-2 py-1.5 border-t border-[#F0F0F0] text-[#262626] whitespace-nowrap">
+                                          {row[ci] ?? "-"}
+                                        </td>
+                                      ))}
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                            {m.action_card.table.rows.length > 8 && (
+                              <p className="px-2.5 py-1 text-[10px] text-[#737373] bg-[#FAFAFA] border-t border-[#EFEFEF]">
+                                +{m.action_card.table.rows.length - 8} baris lainnya tersedia lengkap saat diunduh PDF/CSV.
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {Array.isArray(m.action_card.recommendations) && m.action_card.recommendations.length > 0 && (
+                          <div className="rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] px-3 py-2 text-xs space-y-1">
+                            <p className="font-semibold text-[#166534]">Rekomendasi Aksi</p>
+                            <ol className="list-decimal pl-4 space-y-0.5 text-[#14532D]">
+                              {m.action_card.recommendations.slice(0, 5).map((rec, ri) => (
+                                <li key={ri}>{rec}</li>
+                              ))}
+                            </ol>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            disabled={Boolean(downloadingKey)}
+                            onClick={() => handleDownloadCustomDoc(m.action_card, "pdf")}
+                            className="min-h-[36px] px-3 rounded-lg bg-[#DC2626] text-white text-xs font-semibold hover:bg-[#B91C1C] inline-flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                            {downloadingKey === `custom-${m.action_card.filename_slug || "doc"}-pdf` ? "Membuat PDF..." : "Unduh PDF Kustom"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={Boolean(downloadingKey)}
+                            onClick={() => handleDownloadCustomDoc(m.action_card, "csv")}
+                            className="min-h-[36px] px-3 rounded-lg bg-[#171717] text-white text-xs font-semibold hover:bg-[#262626] inline-flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+                            {downloadingKey === `custom-${m.action_card.filename_slug || "doc"}-csv` ? "Membuat CSV..." : "Unduh CSV / Excel"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyCustomDocText(m.action_card)}
+                            className="min-h-[36px] px-3 rounded-lg border border-[#E5E5E5] bg-white text-[#171717] text-xs font-semibold hover:bg-[#F5F5F5] inline-flex items-center gap-1.5"
+                          >
+                            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                            Salin Teks / WA
                           </button>
                         </div>
                       </div>

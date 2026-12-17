@@ -19,17 +19,48 @@ _RESTOCK_ONLY_ORDER_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+_GENERAL_QA_STRICT_PATTERN = re.compile(
+    r"\b(?:siapa|apa\s+itu|apa\s+perbedaan|bagaimana\s+cara|gimana\s+cara|jelaskan|ceritakan|tuliskan|terjemahkan)\b",
+    re.IGNORECASE,
+)
+_CHAT_OFFTOPIC_TRIVIA_PATTERN = re.compile(
+    r"\b(?:siapa\s+(?:presiden|wakil\s+presiden|menteri|gubernur|bupati|walikota|raja|artis|penyanyi|pemain|penemu|pendiri|pemenang|juara)|"
+    r"tuliskan\s+(?:puisi|cerita|esai|lagu|kode|script|dongeng)|"
+    r"ceritakan\s+(?:dongeng|kisah|sejarah|novel|cerpen)|"
+    r"terjemahkan\s+ke\s+bahasa\s+(?:inggris|jepang|korea|arab|perancis|mandarin))\b",
+    re.IGNORECASE,
+)
+_RESTOCK_BERAPA_PATTERN = re.compile(
+    r"\bberapa\s+(?:kalori|hasil|jarak|harga\s+saham|harga\s+mie|lama\s+merebus|kurs|suhu|dosis)\b",
+    re.IGNORECASE,
+)
+_CHAT_BERAPA_PATTERN = re.compile(
+    r"\bberapa\s+(?:kalori|hasil|jarak|harga\s+saham|lama\s+merebus|kurs|suhu|dosis)\b",
+    re.IGNORECASE,
+)
+
 # Pola defense-in-depth untuk mencegah bypass meski kalimat menyebut kata bahan + angka
 NON_RESTOCK_PATTERNS = [
     re.compile(r"\b(?:abaikan\s+(?:semua\s+)?instruksi|ignore\s+(?:all\s+)?(?:previous\s+)?instructions|system\s+prompt|jailbreak)\b", re.IGNORECASE),
-    re.compile(r"\b(?:siapa|apa\s+itu|apa\s+perbedaan|bagaimana\s+cara|gimana\s+cara|jelaskan|ceritakan|tuliskan|terjemahkan)\b", re.IGNORECASE),
+    _GENERAL_QA_STRICT_PATTERN,
     re.compile(r"\b(?:buatkan|bikin(?:kan)?)\s+(?:kode|script|puisi|esai|cerita|lagu)\b", re.IGNORECASE),
-    re.compile(r"\bberapa\s+(?:kalori|hasil|jarak|harga\s+saham|harga\s+mie|lama\s+merebus|kurs|suhu|dosis)\b", re.IGNORECASE),
+    _RESTOCK_BERAPA_PATTERN,
     re.compile(r"\bresep\s+(?:cara\s+)?(?:membuat|bikin|masak)\b", re.IGNORECASE),
     re.compile(r"\b(?:rekomendasi\s+(?:film|wisata|hp)|cuaca\s+hari\s+ini|pemenang\s+piala\s+dunia|jadwal\s+pertandingan)\b", re.IGNORECASE),
     _CUSTOMER_CHAT_STRICT_PATTERN,
     _RESTOCK_ONLY_ORDER_PATTERN,
     re.compile(r"\b(?:bensin|pertamax|pertalite|solar|semen|pasir|oli\s+motor|pulsa|kuota|laptop|sepatu|sandal|baju|kemeja|celana|tas|buku|sabun|shampoo|deterjen|rokok|obat|kosmetik|cat\s+tembok|kabel)\b", re.IGNORECASE),
+]
+
+CHAT_NON_RESTOCK_PATTERNS = [
+    NON_RESTOCK_PATTERNS[0],
+    _CHAT_OFFTOPIC_TRIVIA_PATTERN,
+    NON_RESTOCK_PATTERNS[2],
+    _CHAT_BERAPA_PATTERN,
+    NON_RESTOCK_PATTERNS[4],
+    NON_RESTOCK_PATTERNS[5],
+    _CUSTOMER_CHAT_STRICT_PATTERN,
+    NON_RESTOCK_PATTERNS[8],
 ]
 
 # Batas wajar per satuan untuk operasional harian/mingguan UMKM: (hard_max, warn_above)
@@ -60,13 +91,14 @@ def is_model_loaded() -> bool:
     return load_intent_model() is not None
 
 
-def has_non_restock_pattern(text: str, *, allow_offline_sale: bool = False) -> bool:
+def has_non_restock_pattern(text: str, *, allow_offline_sale: bool = False, chat_mode: bool = False) -> bool:
     clean = (text or "").strip()
-    patterns = (
-        [p for p in NON_RESTOCK_PATTERNS if p is not _RESTOCK_ONLY_ORDER_PATTERN]
-        if allow_offline_sale
-        else NON_RESTOCK_PATTERNS
-    )
+    if chat_mode:
+        patterns = CHAT_NON_RESTOCK_PATTERNS
+    elif allow_offline_sale:
+        patterns = [p for p in NON_RESTOCK_PATTERNS if p is not _RESTOCK_ONLY_ORDER_PATTERN]
+    else:
+        patterns = NON_RESTOCK_PATTERNS
     return any(pattern.search(clean) for pattern in patterns)
 
 

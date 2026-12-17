@@ -77,6 +77,9 @@ import {
   buildAiLogsReportPdf,
   buildAnalyticsCsv,
   buildAnalyticsReportPdf,
+  buildCustomAiDocumentCsv,
+  buildCustomAiDocumentMarkdown,
+  buildCustomAiDocumentPdf,
   buildInventoryCsv,
   buildInventoryReportPdf,
   buildMenusCsv,
@@ -88,6 +91,7 @@ import {
   buildStockLogsCsv,
   buildStockLogsReportPdf,
   filterOrdersByDateRange,
+  formatWibTimestamp,
   parseDaysParam
 } from "../utils/ropAnalytics.js";
 
@@ -1170,6 +1174,51 @@ router.get("/reports/export", requireAdminAuth, async (req, res) => {
   }
 });
 
+router.post("/reports/custom-export", requireAdminAuth, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const format = String(body.format || "pdf").trim().toLowerCase();
+    if (!["pdf", "csv", "md", "txt"].includes(format)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: "VALIDATION_ERROR", message: "Format ekspor kustom harus 'pdf', 'csv', atau 'md'", details: [] }
+      });
+    }
+    const doc = body.document && typeof body.document === "object" ? body.document : body;
+    if (!doc || (!doc.title && !doc.table && !Array.isArray(doc.sections))) {
+      return res.status(400).json({
+        success: false,
+        error: { code: "VALIDATION_ERROR", message: "Konten dokumen kustom tidak valid.", details: [] }
+      });
+    }
+
+    const rawSlug = String(doc.filename_slug || doc.title || "laporan-kustom-ai")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48) || "laporan-kustom-ai";
+
+    if (format === "pdf") {
+      const pdfBuf = buildCustomAiDocumentPdf(doc);
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="ai-${rawSlug}-samudera-jaya.pdf"`);
+      return res.send(pdfBuf);
+    }
+    if (format === "csv") {
+      const csvText = buildCustomAiDocumentCsv(doc);
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="ai-${rawSlug}-samudera-jaya.csv"`);
+      return res.send(csvText);
+    }
+    const mdText = buildCustomAiDocumentMarkdown(doc);
+    res.setHeader("Content-Type", "text/markdown; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="ai-${rawSlug}-samudera-jaya.md"`);
+    return res.send(mdText);
+  } catch (e) {
+    return sendInternalError(res, e);
+  }
+});
+
 // 1.12 Auth Database-Backed, Opsional untuk Pembeli, Google OAuth, Forgot/Reset Password & Email
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -1732,34 +1781,278 @@ async function forwardAiRequest(res, path, fetchOptions = {}, timeoutMs = 30000)
   }
 }
 
+function toWibDateString(isoLike) {
+  if (!isoLike) return "";
+  const d = new Date(isoLike);
+  if (Number.isNaN(d.getTime())) return String(isoLike).slice(0, 10);
+  const wib = new Date(d.getTime() + 7 * 60 * 60 * 1000);
+  return wib.toISOString().slice(0, 10);
+}
+
+function toWibTimeString(isoLike) {
+  if (!isoLike) return "";
+  const d = new Date(isoLike);
+  if (Number.isNaN(d.getTime())) return "";
+  const wib = new Date(d.getTime() + 7 * 60 * 60 * 1000);
+  return wib.toISOString().slice(11, 16);
+}
+
+function summarizeOrdersForDate(orders, targetDate) {
+  const dayOrders = (orders || []).filter((o) => toWibDateString(o.created_at) === targetDate);
+  const completed = dayOrders.filter((o) => o.status === "Selesai");
+  const pending = dayOrders.filter((o) => o.status === "Menunggu Konfirmasi");
+  const cancelled = dayOrders.filter((o) => o.status === "Dibatalkan");
+
+  const itemMap = new Map();
+  let totalRevenue = 0;
+  let totalPortions = 0;
+  const paymentBreakdown = {};
+
+  for (const o of completed) {
+    totalRevenue += Number(o.total_amount || 0);
+    const pm = String(o.payment_method || "tunai").toLowerCase();
+    paymentBreakdown[pm] = (paymentBreakdown[pm] || 0) + Number(o.total_amount || 0);
+    for (const it of o.items || []) {
+      const key = String(it.menu_name || "Menu");
+      const qty = Number(it.quantity || 0);
+      const rev = Number(it.subtotal || Number(it.unit_price || 0) * qty);
+      totalPortions += qty;
+      const cur = itemMap.get(key) || { menu_name: key, qty: 0, revenue: 0 };
+      cur.qty += qty;
+      cur.revenue += rev;
+      itemMap.set(key, cur);
+    }
+  }
+
+  return {
+    date: targetDate,
+    completed_orders_count: completed.length,
+    pending_orders_count: pending.length,
+    cancelled_orders_count: cancelled.length,
+    total_revenue: totalRevenue,
+    total_portions_sold: totalPortions,
+    payment_breakdown: paymentBreakdown,
+    items_sold: Array.from(itemMap.values()).sort((a, b) => b.qty - a.qty),
+    orders: dayOrders.slice(0, 20).map((o) => ({
+      order_code: o.order_code,
+      time_wib: toWibTimeString(o.created_at),
+      status: o.status,
+      channel: o.channel,
+      fulfillment_mode: o.fulfillment_mode || "pickup_now",
+      payment_method: o.payment_method || "tunai",
+      payment_status: o.payment_status || "unpaid",
+      customer_name: o.customer_name || "",
+      scheduled_pickup_at: o.scheduled_pickup_at || "",
+      total_amount: Number(o.total_amount || 0),
+      items: (o.items || []).map((i) => `${i.menu_name} x${i.quantity}`).join(", ")
+    }))
+  };
+}
+
+async function buildLiveAiStoreSnapshot(clientCtx = {}) {
+  try {
+    const [menus, promos, ingredients, orders, recipesMap, stockLogs, ana7, ana30] = await Promise.all([
+      getMenus(),
+      getPromos({ activeOnly: false }),
+      getIngredients(),
+      getOrders(),
+      getRecipes(),
+      getStockLogs(35),
+      getAnalyticsSummary({ days: 7 }),
+      getAnalyticsSummary({ days: 30 })
+    ]);
+
+    const now = new Date();
+    const todayWib = toWibDateString(now);
+    const yesterdayWib = toWibDateString(new Date(now.getTime() - 24 * 60 * 60 * 1000));
+
+    const todaySales = summarizeOrdersForDate(orders, todayWib);
+    const yesterdaySales = summarizeOrdersForDate(orders, yesterdayWib);
+
+    // Daily breakdown for dates present in last 14 days
+    const dailyBuckets = new Map();
+    for (const o of orders || []) {
+      const d = toWibDateString(o.created_at);
+      if (!d) continue;
+      if (!dailyBuckets.has(d)) {
+        dailyBuckets.set(d, { date: d, completed_orders: 0, pending_orders: 0, revenue: 0, items: new Map() });
+      }
+      const b = dailyBuckets.get(d);
+      if (o.status === "Selesai") {
+        b.completed_orders += 1;
+        b.revenue += Number(o.total_amount || 0);
+        for (const it of o.items || []) {
+          const k = String(it.menu_name || "Menu");
+          b.items.set(k, (b.items.get(k) || 0) + Number(it.quantity || 0));
+        }
+      } else if (o.status === "Menunggu Konfirmasi") {
+        b.pending_orders += 1;
+      }
+    }
+    const dailyBreakdown14d = Array.from(dailyBuckets.values())
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 14)
+      .map((b) => ({
+        date: b.date,
+        completed_orders: b.completed_orders,
+        pending_orders: b.pending_orders,
+        revenue: b.revenue,
+        items_sold: Array.from(b.items.entries())
+          .sort((x, y) => y[1] - x[1])
+          .map(([menu_name, qty]) => ({ menu_name, qty }))
+      }));
+
+    // All-time menu sales including 0-sold menus (so AI knows best AND slowest menus!)
+    const menuSaleStats = new Map(
+      (menus || []).map((m) => [
+        String(m.name),
+        { menu_id: m.id, name: m.name, category: m.category, price: Number(m.price || 0), total_sold: 0, revenue: 0 }
+      ])
+    );
+    for (const o of orders || []) {
+      if (o.status !== "Selesai") continue;
+      for (const it of o.items || []) {
+        const key = String(it.menu_name || "");
+        const row = menuSaleStats.get(key) || { menu_id: it.menu_id || null, name: key, category: "-", price: Number(it.unit_price || 0), total_sold: 0, revenue: 0 };
+        row.total_sold += Number(it.quantity || 0);
+        row.revenue += Number(it.subtotal || Number(it.unit_price || 0) * Number(it.quantity || 0));
+        menuSaleStats.set(key, row);
+      }
+    }
+    const allTimeMenuSales = Array.from(menuSaleStats.values()).sort((a, b) => b.total_sold - a.total_sold);
+
+    // Pending & Pre-Order active queue
+    const pendingQueue = (orders || [])
+      .filter((o) => o.status === "Menunggu Konfirmasi" || o.fulfillment_mode === "pickup_scheduled")
+      .slice(0, 15)
+      .map((o) => ({
+        order_code: o.order_code,
+        date_wib: toWibDateString(o.created_at),
+        time_wib: toWibTimeString(o.created_at),
+        status: o.status,
+        channel: o.channel,
+        fulfillment_mode: o.fulfillment_mode || "pickup_now",
+        scheduled_pickup_at: o.scheduled_pickup_at || "",
+        customer_name: o.customer_name || "",
+        payment_method: o.payment_method || "",
+        payment_status: o.payment_status || "",
+        total_amount: Number(o.total_amount || 0),
+        items: (o.items || []).map((i) => `${i.menu_name} x${i.quantity}`).join(", ")
+      }));
+
+    // Recipes per menu for exact portion/material calculations
+    const ingById = new Map((ingredients || []).map((i) => [Number(i.id), i]));
+    const menuRecipes = (menus || []).map((m) => {
+      const recList = Array.isArray(recipesMap?.[m.id])
+        ? recipesMap[m.id]
+        : Array.isArray(recipesMap?.[String(m.id)])
+          ? recipesMap[String(m.id)]
+          : [];
+      return {
+        menu_id: m.id,
+        menu_name: m.name,
+        price: Number(m.price || 0),
+        ingredients: recList.map((r) => {
+          const ing = ingById.get(Number(r.ingredient_id));
+          return {
+            ingredient_name: r.ingredient_name || ing?.name || `#${r.ingredient_id}`,
+            qty_per_serving: Number(r.qty_per_serving || 0),
+            unit: r.unit || ing?.unit || "pcs"
+          };
+        })
+      };
+    });
+
+    return {
+      ...(clientCtx && typeof clientCtx === "object" ? clientCtx : {}),
+      today_date_wib: todayWib,
+      now_wib: formatWibTimestamp(now),
+      ingredients: (ingredients || []).map((i) => ({
+        id: i.id,
+        name: i.name,
+        current_stock: Number(i.current_stock ?? 0),
+        rop: Number(i.min_stock_rop ?? i.rop ?? 0),
+        min_stock_rop: Number(i.min_stock_rop ?? i.rop ?? 0),
+        is_low_stock: Boolean(i.is_low_stock) || Number(i.current_stock ?? 0) <= Number(i.min_stock_rop ?? i.rop ?? 0),
+        unit: i.unit
+      })),
+      menus: (menus || []).map((m) => ({
+        id: m.id,
+        name: m.name,
+        category: m.category,
+        price: Number(m.price || 0),
+        base_price: Number(m.base_price ?? m.price ?? 0),
+        promo_discount_percent: Number(m.promo_discount_percent || 0),
+        description: m.description || "",
+        image_url: m.image_url || "",
+        is_available: Boolean(m.is_available),
+        max_servings_available: Number(m.max_servings_available || 0)
+      })),
+      promos: (promos || []).map((p) => ({
+        id: p.id,
+        title: p.title,
+        subtitle: p.subtitle || "",
+        badge_text: p.badge_text || "",
+        promo_type: p.promo_type || "banner",
+        discount_percent: Number(p.discount_percent || 0),
+        menu_id: p.menu_id || null,
+        is_active: p.is_active !== false
+      })),
+      analytics: ana7 || clientCtx?.analytics || {},
+      analytics_30d: ana30 || {},
+      recommendations: (ana7?.restock_recommendations || []).slice(0, 15),
+      recent_logs: (stockLogs || []).slice(0, 15),
+      today_sales: todaySales,
+      yesterday_sales: yesterdaySales,
+      daily_breakdown_14d: dailyBreakdown14d,
+      all_time_menu_sales: allTimeMenuSales,
+      pending_and_preorder_queue: pendingQueue,
+      menu_recipes: menuRecipes
+    };
+  } catch (err) {
+    console.error("[buildLiveAiStoreSnapshot] fallback to clientCtx:", err?.message || err);
+    return clientCtx && typeof clientCtx === "object" ? clientCtx : {};
+  }
+}
+
 router.post("/ai/chat", requireAdminAuth, upload.single("image"), async (req, res) => {
   const isMultipart = Boolean(req.file) || (req.headers["content-type"] || "").includes("multipart/form-data");
   if (isMultipart) {
+    let clientCtx = {};
+    if (req.body?.inventory_context !== undefined) {
+      try {
+        clientCtx = typeof req.body.inventory_context === "string"
+          ? JSON.parse(req.body.inventory_context)
+          : (req.body.inventory_context || {});
+      } catch {
+        clientCtx = {};
+      }
+    }
+    const enrichedCtx = await buildLiveAiStoreSnapshot(clientCtx);
     const form = new FormData();
     form.append("session_id", String(req.body?.session_id || "default"));
     form.append("message", String(req.body?.message || ""));
-    if (req.body?.inventory_context !== undefined) {
-      const ctxVal = typeof req.body.inventory_context === "string"
-        ? req.body.inventory_context
-        : JSON.stringify(req.body.inventory_context);
-      form.append("inventory_context", ctxVal);
-    }
+    form.append("inventory_context", JSON.stringify(enrichedCtx));
     if (req.file) {
       const blob = new Blob([req.file.buffer], { type: req.file.mimetype });
       form.append("image", blob, req.file.originalname || "nota.jpg");
     }
-    return forwardAiRequest(res, "/api/v1/ai/chat", { method: "POST", body: form }, 45000);
+    return forwardAiRequest(res, "/api/v1/ai/chat", { method: "POST", body: form }, 55000);
   }
 
+  const enrichedCtx = await buildLiveAiStoreSnapshot(req.body?.inventory_context || {});
   return forwardAiRequest(
     res,
     "/api/v1/ai/chat",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(req.body || {})
+      body: JSON.stringify({
+        ...(req.body || {}),
+        inventory_context: enrichedCtx
+      })
     },
-    45000
+    55000
   );
 });
 

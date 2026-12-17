@@ -247,3 +247,8 @@ backend/uploads/
 
 # macOS Finder metadata
 .DS_Store
+.neon
+.env.local
+promo-video/out/
+promo-video/public/speakers/
+promo-video/public/audio/

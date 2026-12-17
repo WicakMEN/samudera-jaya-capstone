@@ -356,6 +356,23 @@ export const downloadReport = async ({
   return cleanName;
 };
 
+export const downloadCustomAiDocument = async (documentPayload, format = "pdf") => {
+  const fmt = format === "csv" ? "csv" : format === "md" ? "md" : "pdf";
+  const res = await apiClient.post(
+    "/reports/custom-export",
+    { document: documentPayload, format: fmt },
+    { responseType: "blob" }
+  );
+  const rawSlug = String(documentPayload?.filename_slug || documentPayload?.title || "laporan-kustom")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48) || "laporan-kustom";
+  const cleanName = `ai-${rawSlug}-samudera-jaya.${fmt}`;
+  triggerBlobDownload(res.data, cleanName);
+  return cleanName;
+};
+
 export const parseRestockAI = async ({ text, imageFile }) => {
   if (imageFile) {
     const formData = new FormData();

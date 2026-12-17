@@ -1345,6 +1345,203 @@ def test_sunda_translator_hook():
         assert rsun_sale.json()["data"]["action_card"]["items"][0]["quantity"] == 5
 
 
+def test_live_sales_qa_and_custom_ai_document_export():
+    sid = "pytest-live-sales-custom-doc"
+    rich_ctx = {
+        "today_date_wib": "2026-12-17",
+        "now_wib": "2026-12-17 15:30:00 WIB",
+        "menus": [
+            {"id": 1, "name": "Mie Ayam", "category": "Makanan", "price": 12000, "is_available": True, "max_servings_available": 30},
+            {"id": 5, "name": "Mie Bakso Kuah", "category": "Makanan", "price": 15000, "is_available": True, "max_servings_available": 18},
+            {"id": 11, "name": "Es Teh Manis", "category": "Minuman", "price": 4000, "is_available": True, "max_servings_available": 40},
+        ],
+        "ingredients": [
+            {"id": 1, "name": "Mie Basah", "current_stock": 3000, "rop": 1500, "unit": "gram", "is_low_stock": False},
+            {"id": 2, "name": "Bakso", "current_stock": 12, "rop": 25, "unit": "butir", "is_low_stock": True},
+            {"id": 3, "name": "Daging Ayam", "current_stock": 1200, "rop": 500, "unit": "gram", "is_low_stock": False},
+        ],
+        "recommendations": [
+            {"name": "Bakso", "current_stock": 12, "rop": 25, "unit": "butir", "recommended_buy_qty": 50, "priority": "high"}
+        ],
+        "today_sales": {
+            "date": "2026-12-17",
+            "completed_orders_count": 3,
+            "pending_orders_count": 1,
+            "cancelled_orders_count": 0,
+            "total_revenue": 168000,
+            "total_portions_sold": 12,
+            "payment_breakdown": {"tunai": 108000, "qris": 60000},
+            "items_sold": [
+                {"menu_name": "Mie Ayam", "qty": 7, "revenue": 84000},
+                {"menu_name": "Mie Bakso Kuah", "qty": 4, "revenue": 60000},
+                {"menu_name": "Es Teh Manis", "qty": 6, "revenue": 24000},
+            ],
+            "orders": [],
+        },
+        "yesterday_sales": {
+            "date": "2026-12-16",
+            "completed_orders_count": 5,
+            "pending_orders_count": 0,
+            "cancelled_orders_count": 0,
+            "total_revenue": 240000,
+            "total_portions_sold": 18,
+            "payment_breakdown": {"tunai": 240000},
+            "items_sold": [{"menu_name": "Mie Ayam", "qty": 12, "revenue": 144000}],
+            "orders": [],
+        },
+        "daily_breakdown_14d": [
+            {"date": "2026-12-17", "completed_orders": 3, "pending_orders": 1, "revenue": 168000, "items_sold": [{"menu_name": "Mie Ayam", "qty": 7}]},
+            {"date": "2026-12-16", "completed_orders": 5, "pending_orders": 0, "revenue": 240000, "items_sold": [{"menu_name": "Mie Ayam", "qty": 12}]},
+        ],
+        "all_time_menu_sales": [
+            {"menu_id": 1, "name": "Mie Ayam", "category": "Makanan", "price": 12000, "total_sold": 19, "revenue": 228000},
+            {"menu_id": 5, "name": "Mie Bakso Kuah", "category": "Makanan", "price": 15000, "total_sold": 4, "revenue": 60000},
+            {"menu_id": 11, "name": "Es Teh Manis", "category": "Minuman", "price": 4000, "total_sold": 0, "revenue": 0},
+        ],
+        "pending_and_preorder_queue": [
+            {
+                "order_code": "SJ-PRE-01",
+                "date_wib": "2026-12-17",
+                "time_wib": "15:10",
+                "status": "Menunggu Konfirmasi",
+                "fulfillment_mode": "pickup_scheduled",
+                "scheduled_pickup_at": "2026-12-18 12:00",
+                "payment_method": "qris",
+                "payment_status": "paid",
+                "total_amount": 36000,
+                "items": "Mie Ayam x3",
+            }
+        ],
+        "menu_recipes": [
+            {
+                "menu_id": 1,
+                "menu_name": "Mie Ayam",
+                "price": 12000,
+                "ingredients": [
+                    {"ingredient_name": "Mie Basah", "qty_per_serving": 150, "unit": "gram"},
+                    {"ingredient_name": "Daging Ayam", "qty_per_serving": 50, "unit": "gram"},
+                ],
+            }
+        ],
+        "analytics": {"total_revenue": 408000, "total_orders": 8, "avg_order_value": 51000, "period_days": 7, "top_menus": [{"name": "Mie Ayam", "total_sold": 19}]},
+    }
+
+    with _temp_env(GEMINI_API_KEY=None, GROQ_API_KEY=None, AI_PROVIDER_PREFERENCE="auto"):
+        client.delete(f"/api/v1/ai/chat/{sid}")
+
+        # 1. "apa aja menu yang terjual hari ini?" MUST answer accurately (NEVER hijacked as offline_sale!)
+        r_today = client.post(
+            "/api/v1/ai/chat",
+            json={"session_id": sid, "message": "apa aja menu yang terjual hari ini?", "inventory_context": rich_ctx},
+        )
+        assert r_today.status_code == 200, r_today.text
+        dt = r_today.json()["data"]
+        assert dt["intent"] == "inventory_query", dt
+        assert dt["action_card"] is None
+        assert "Mie Ayam" in dt["reply"] and "7 porsi" in dt["reply"], dt["reply"]
+        assert "Mie Bakso Kuah" in dt["reply"] and "4 porsi" in dt["reply"], dt["reply"]
+
+        # 2. Natural Indonesian operational phrasing with "jelaskan" MUST NOT be blocked by chat guardrails
+        r_jelas = client.post(
+            "/api/v1/ai/chat",
+            json={"session_id": sid, "message": "jelaskan menu apa yang paling sepi", "inventory_context": rich_ctx},
+        )
+        assert r_jelas.status_code == 200, r_jelas.text
+        assert "Es Teh Manis" in r_jelas.json()["data"]["reply"]
+
+        # 3. Custom CSV calculation from live recipes ("50 porsi Mie Ayam") -> custom_document with shortfall table!
+        r_csv = client.post(
+            "/api/v1/ai/chat",
+            json={"session_id": sid, "message": "ekspor CSV kebutuhan bahan untuk 50 porsi Mie Ayam", "inventory_context": rich_ctx},
+        )
+        assert r_csv.status_code == 200, r_csv.text
+        dc = r_csv.json()["data"]
+        assert dc["intent"] == "custom_document", dc
+        assert dc["items"] == [], "Custom recipe export must not leak into restock items"
+        assert dc["action_card"]["kind"] == "custom_document"
+        assert dc["action_card"]["recommended_format"] == "csv"
+        rows_flat = json.dumps(dc["action_card"]["table"]["rows"])
+        assert "Mie Basah" in rows_flat and "7500" in rows_flat and "4500" in rows_flat, rows_flat
+
+        # 4. Custom PDF daily sales & strategy report -> custom_document (not static 8 templates)
+        r_pdf = client.post(
+            "/api/v1/ai/chat",
+            json={"session_id": sid, "message": "buatkan PDF laporan penjualan hari ini dan strategi besok", "inventory_context": rich_ctx},
+        )
+        assert r_pdf.status_code == 200, r_pdf.text
+        dp = r_pdf.json()["data"]
+        assert dp["intent"] == "custom_document", dp
+        assert dp["action_card"]["kind"] == "custom_document"
+        assert dp["action_card"]["recommended_format"] == "pdf"
+        assert len(dp["action_card"]["table"]["rows"]) >= 3
+
+    # 5. Mocked Gemini returning true AI-generated custom_document JSON -> sanitized & returned as action_card
+    llm_custom_doc_resp = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {
+                            "text": json.dumps(
+                                {
+                                    "is_in_scope": True,
+                                    "intent": "custom_document",
+                                    "reply": "Siap! Dokumen strategi promo weekend dan caption WA telah disusun dari data live.",
+                                    "needs_clarification": False,
+                                    "items": [],
+                                    "custom_document": {
+                                        "title": "Rencana Promo Weekend & Caption WhatsApp",
+                                        "subtitle": "Fokus dorong Es Teh Manis & pertahankan Mie Ayam",
+                                        "filename_slug": "rencana-promo-weekend-wa",
+                                        "recommended_format": "pdf",
+                                        "summary_metrics": [
+                                            {"label": "Omzet Hari Ini", "value": "Rp168.000"},
+                                            {"label": "Menu Prioritas Promo", "value": "Es Teh Manis"},
+                                        ],
+                                        "sections": [
+                                            {
+                                                "heading": "Strategi Bundling Weekend",
+                                                "paragraphs": ["Pasangkan Mie Ayam terlaris dengan Es Teh Manis untuk menaikkan transaksi."],
+                                                "bullets": ["Promo jam 12.00-14.00 WIB", "Kirim broadcast WA pukul 11.00 WIB"],
+                                            }
+                                        ],
+                                        "table": {
+                                            "title": "Jadwal Kampanye Weekend",
+                                            "columns": ["Hari", "Promo", "Target Menu", "Channel"],
+                                            "rows": [
+                                                ["Sabtu", "Bundle Mie Ayam + Es Teh Rp14rb", "Es Teh Manis", "Katalog Web & WA"],
+                                                ["Minggu", "Pre-Order Tanpa Antre", "Mie Bakso Kuah", "Banner Web"],
+                                            ],
+                                        },
+                                        "recommendations": ["Restock Bakso 50 butir sebelum Sabtu pagi."],
+                                    },
+                                }
+                            )
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+
+    async def fake_gemini_custom_doc(self, url, headers=None, json=None):
+        return _MockResponse(200, llm_custom_doc_resp)
+
+    with _temp_env(GEMINI_API_KEY="fake-gem", GROQ_API_KEY=None, AI_PROVIDER_PREFERENCE="gemini"):
+        with patch.object(httpx.AsyncClient, "post", fake_gemini_custom_doc):
+            r_llm = client.post(
+                "/api/v1/ai/chat",
+                json={"session_id": sid, "message": "buatkan PDF rencana promo weekend lengkap sama caption WA", "inventory_context": rich_ctx},
+            )
+            assert r_llm.status_code == 200, r_llm.text
+            dl = r_llm.json()["data"]
+            assert dl["intent"] == "custom_document"
+            assert dl["action_card"]["kind"] == "custom_document"
+            assert dl["action_card"]["title"] == "Rencana Promo Weekend & Caption WhatsApp"
+            assert len(dl["action_card"]["table"]["rows"]) == 2
+            assert "Ibu Sandra" not in dl["reply"]
+
+
 if __name__ == "__main__":
     test_health_check()
     test_valid_text_extractions()
@@ -1360,4 +1557,5 @@ if __name__ == "__main__":
     test_noun_extraction_and_offline_sale_chat()
     test_sunda_dataset_and_notebook_integrity()
     test_sunda_translator_hook()
-    print("\nALL GUARDRAILS, NLP, CHATBOT OPS, CONTEXTUAL FOLLOWUP, MAPS/DELIVERY/PAY-GUARD READY!")
+    test_live_sales_qa_and_custom_ai_document_export()
+    print("\nALL GUARDRAILS, NLP, CHATBOT OPS, LIVE SALES Q&A, AND CUSTOM AI EXPORT TESTS PASSED!")
