@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Clock, Store, X } from "lucide-react";
+import { Clock, MessageCircle, Store, X } from "lucide-react";
 import StatusChip from "../ui/StatusChip";
 import StoreLocationMap from "./StoreLocationMap";
 
@@ -91,6 +91,26 @@ export default function StoreInfoModal({
                 </p>
               )}
             </div>
+
+            {storeLocation?.whatsapp_number && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div>
+                  <p className="text-xs font-semibold text-[#525252] uppercase tracking-wide">WhatsApp Warung</p>
+                  <p className="text-sm font-medium text-[#171717] mt-0.5">
+                    {storeLocation.whatsapp_display || `+${storeLocation.whatsapp_number}`} (Ibu Sandra)
+                  </p>
+                </div>
+                <a
+                  href={`https://wa.me/${storeLocation.whatsapp_number}?text=${encodeURIComponent("Halo Samudera Jaya, saya ingin bertanya tentang menu.")}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[40px] px-3.5 rounded-xl bg-[#15803D] text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#166534]"
+                >
+                  <MessageCircle className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                  Chat WhatsApp
+                </a>
+              </div>
+            )}
           </div>
 
           <StoreLocationMap

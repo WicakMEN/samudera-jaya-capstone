@@ -8,6 +8,7 @@ import {
   SEED_RECIPES,
   createSeedOrders
 } from "./seedData.js";
+import { getOwnerWhatsappNumber } from "./storeConfig.js";
 import { hashPassword } from "../utils/auth.js";
 
 function round2(value) {
@@ -60,7 +61,7 @@ export function resetMockStore(referenceNow = new Date()) {
     username: ownerUsername,
     email: ownerEmail,
     name: "Pemilik Samudera Jaya",
-    phone: process.env.OWNER_WHATSAPP_NUMBER || "6281234567890",
+    phone: getOwnerWhatsappNumber(),
     default_address: "Cinunuk, Kec. Cileunyi, Kab. Bandung",
     password_hash: hashPassword(ownerPassword),
     google_id: null,

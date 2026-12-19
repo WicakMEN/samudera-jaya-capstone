@@ -27,10 +27,12 @@ INGREDIENT_CATALOG: Dict[str, Dict[str, Any]] = {
         "aliases": [
             "mie basah mentah",
             "mie basah",
+            "mie basa",
             "mie mentah",
             "mie kuning",
             "mie keriting",
             "mi basah",
+            "mi basa",
             "mi kuning",
             "mie",
             "mi",
@@ -38,11 +40,11 @@ INGREDIENT_CATALOG: Dict[str, Dict[str, Any]] = {
     },
     "Bakso": {
         "standard_unit": "butir",
-        "aliases": ["bakso halus sapi", "bakso sapi", "bakso halus", "pentol bakso", "bakso", "baso", "pentol"],
+        "aliases": ["bakso halus sapi", "bakso sapi", "bakso halus", "pentol bakso", "baksoh", "bakso", "baso", "pentol"],
     },
     "Bumbu Yamin": {
         "standard_unit": "gram",
-        "aliases": ["bumbu yamin", "bumbu mie", "bumbu"],
+        "aliases": ["bumbu yamin", "bumbu yamn", "bumbu mie", "bumbu"],
     },
     "Kemasan Bowl": {
         "standard_unit": "pcs",
@@ -53,6 +55,7 @@ INGREDIENT_CATALOG: Dict[str, Dict[str, Any]] = {
             "kantong takeaway",
             "kantong plastik",
             "kemasan bowl",
+            "kemasn bowl",
             "mangkok kemasan",
             "mangkuk kemasan",
             "mangkok plastik",
@@ -62,6 +65,7 @@ INGREDIENT_CATALOG: Dict[str, Dict[str, Any]] = {
             "mangkuk",
             "bowl",
             "kemasan",
+            "kemasn",
             "cup",
         ],
     },
@@ -81,7 +85,7 @@ INGREDIENT_CATALOG: Dict[str, Dict[str, Any]] = {
     },
     "Ceker Ayam": {
         "standard_unit": "gram",
-        "aliases": ["ceker ayam", "ceker"],
+        "aliases": ["ceker ayam", "cekr ayam", "ceker", "cekr"],
     },
     "Telur": {
         "standard_unit": "butir",
@@ -89,11 +93,11 @@ INGREDIENT_CATALOG: Dict[str, Dict[str, Any]] = {
     },
     "Kulit Pangsit": {
         "standard_unit": "lembar",
-        "aliases": ["kulit pangsit", "pangsit mentah"],
+        "aliases": ["kulit pangsit", "kulit pangst", "pangsit mentah"],
     },
     "Sawi Hijau": {
         "standard_unit": "gram",
-        "aliases": ["sawi hijau", "sayur sawi", "caisim", "cesim", "sawi"],
+        "aliases": ["sawi hijau", "sawi ijo", "sayur sawi", "caisim", "cesim", "sawi"],
     },
     "Minyak Bawang": {
         "standard_unit": "ml",
@@ -101,15 +105,15 @@ INGREDIENT_CATALOG: Dict[str, Dict[str, Any]] = {
     },
     "Kecap Manis": {
         "standard_unit": "botol",
-        "aliases": ["kecap manis", "kecap"],
+        "aliases": ["kecap manis", "kecap mans", "kecap"],
     },
     "Teh Botol Sosro": {
         "standard_unit": "botol",
-        "aliases": ["teh botol sosro", "teh botol", "teh sosro", "sosro"],
+        "aliases": ["teh botol sosro", "teh botol", "teh btl", "teh sosro", "sosro"],
     },
     "Air Mineral": {
         "standard_unit": "botol",
-        "aliases": ["air mineral 600ml", "air mineral botol", "air mineral", "air aqua", "aqua", "akua"],
+        "aliases": ["air mineral 600ml", "air mineral botol", "air mineral", "air minral", "air aqua", "aqua", "akua"],
     },
 }
 
@@ -549,9 +553,22 @@ def _clean_open_name(raw: str, qty_first: bool = False) -> str:
     return sanitize_restock_item_name(raw, qty_first=qty_first)
 
 
+_TIGHT_VERB_PREFIX_RE = re.compile(
+    r"\b(beli|tambah|restok|restock|masuk|catat|catet)(mie|mi|bakso|baso|bumbu|kemasan|kemasn|daging|ayam|ceker|cekr|telur|telor|kulit|sawi|minyak|kecap|teh|air)\b",
+    re.IGNORECASE,
+)
+
+
+def _normalize_tight_spacing(text: str) -> str:
+    cleaned = _TIGHT_VERB_PREFIX_RE.sub(r"\1 \2", text or "")
+    # Pisahkan angka yang menempel langsung setelah huruf (mis. "bakso50butir" -> "bakso 50butir")
+    cleaned = re.sub(r"([a-zA-Z])(\d)", r"\1 \2", cleaned)
+    return cleaned
+
+
 def extract_restock_with_warnings(text: str) -> Tuple[List[Dict[str, Any]], List[str]]:
     """Mengekstrak daftar entitas bahan baku (dua arah urutan kata) beserta peringatan normalisasi."""
-    prepared = _normalize_fractions(_strip_prices(text or ""))
+    prepared = _normalize_fractions(_strip_prices(_normalize_tight_spacing(text or "")))
     matches: List[Tuple[int, Dict[str, Any], List[str]]] = []
     occupied_spans: List[Tuple[int, int]] = []
 

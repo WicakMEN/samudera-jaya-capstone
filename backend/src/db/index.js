@@ -10,6 +10,7 @@ import {
   SEED_RECIPES,
   createSeedOrders
 } from "../data/seedData.js";
+import { getOwnerWhatsappNumber } from "../data/storeConfig.js";
 import { hashPassword } from "../utils/auth.js";
 
 const { Pool } = pg;
@@ -94,7 +95,7 @@ async function seedOwnerUserIfEmpty() {
       ownerUsername,
       ownerEmail,
       "Pemilik Samudera Jaya",
-      process.env.OWNER_WHATSAPP_NUMBER || "6281234567890",
+      getOwnerWhatsappNumber(),
       "Cinunuk, Kec. Cileunyi, Kab. Bandung",
       hashPassword(ownerPassword)
     ]

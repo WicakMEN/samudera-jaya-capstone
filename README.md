@@ -108,7 +108,7 @@ Pastikan **Node.js (v20/v22+)** dan **Python (3.10+)** sudah terpasang. Jangan p
 cd backend
 cp .env.example .env   # Di Windows PowerShell: copy .env.example .env
 npm install
-npm test               # Jalankan unit & integration tests (15/15)
+npm test               # Jalankan unit & integration tests (16/16)
 npm run dev
 ```
 Endpoint aktif di `http://localhost:3000/api/v1/health`.

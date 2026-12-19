@@ -45,7 +45,9 @@ import {
 import {
   STORE_INFO,
   computeDeliveryQuote,
+  formatWhatsappDisplay,
   generatePickupPin,
+  getOwnerWhatsappNumber,
   isValidCoordinates,
   isValidIndonesianPhone,
   normalizePhoneNumber,
@@ -129,7 +131,7 @@ const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 function getOwnerWa() {
-  return process.env.OWNER_WHATSAPP_NUMBER || "6281234567890";
+  return getOwnerWhatsappNumber();
 }
 
 function getAiServiceUrl() {
@@ -445,6 +447,8 @@ router.get("/store/location", (req, res) => {
     message: "Informasi lokasi dan pengiriman warung berhasil diambil",
     data: {
       ...STORE_INFO,
+      whatsapp_number: getOwnerWa(),
+      whatsapp_display: formatWhatsappDisplay(getOwnerWa()),
       quote
     }
   });

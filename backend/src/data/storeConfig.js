@@ -1,11 +1,31 @@
 import crypto from "node:crypto";
 
+export const DEFAULT_OWNER_WHATSAPP_NUMBER = "6282233097384";
+
+export function getOwnerWhatsappNumber() {
+  const digits = String(process.env.OWNER_WHATSAPP_NUMBER || "").replace(/[^\d]/g, "");
+  // Treat legacy placeholder number as unset so Bu Sandra's verified number is always active
+  if (!digits || digits === "6281234567890") return DEFAULT_OWNER_WHATSAPP_NUMBER;
+  return digits.startsWith("0") ? `62${digits.slice(1)}` : digits;
+}
+
+export function formatWhatsappDisplay(digits = getOwnerWhatsappNumber()) {
+  const clean = String(digits || DEFAULT_OWNER_WHATSAPP_NUMBER).replace(/[^\d]/g, "");
+  if (clean.startsWith("62") && clean.length >= 11) {
+    const rest = clean.slice(2);
+    return `+62 ${rest.slice(0, 3)}-${rest.slice(3, 7)}-${rest.slice(7)}`;
+  }
+  return `+${clean}`;
+}
+
 export const STORE_INFO = {
   name: "Bakso & Mie Ayam Samudera Jaya",
   short_name: "Samudera Jaya",
   address: "Cinunuk, Kec. Cileunyi, Kabupaten Bandung, Jawa Barat 40622",
   lat: -6.9478799,
   lng: 107.7336231,
+  whatsapp_number: DEFAULT_OWNER_WHATSAPP_NUMBER,
+  whatsapp_display: "+62 822-3309-7384",
   google_maps_url: "https://maps.app.goo.gl/vnAQk8YVeSqPTv9g6",
   directions_url: "https://www.google.com/maps/dir/?api=1&destination=-6.9478799,107.7336231",
   open_time: process.env.STORE_OPEN_TIME || "11:00",

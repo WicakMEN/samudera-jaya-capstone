@@ -1005,4 +1005,82 @@ describe("Integration Tests — Backend REST API (/api/v1/*)", () => {
     assert.match(mdText, /# Laporan Penjualan Hari Ini/);
     assert.match(mdText, /\| Nama Menu \| Porsi \| Omzet \| Status \|/);
   });
+
+  test("QA Regression TC010/TC027 & Bu Sandra WA: multi-order queue stays intact, WA points to 6282233097384, and stock=0 blocks offline POS", async () => {
+    // 1. Verify /store/location exposes Bu Sandra's real WhatsApp number
+    const locRes = await fetch(`${baseUrl}/store/location`);
+    assert.equal(locRes.status, 200);
+    const locData = (await locRes.json()).data;
+    assert.equal(locData.whatsapp_number, "6282233097384");
+    assert.equal(locData.whatsapp_display, "+62 822-3309-7384");
+
+    // 2. TC010: Create 5 concurrent pending orders, complete 1 -> 4 others must remain Menunggu Konfirmasi
+    const createdIds = [];
+    for (let i = 1; i <= 5; i += 1) {
+      const r = await fetch(`${baseUrl}/orders`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customer_name: `Antrean QA ${i}`,
+          items: [{ menu_id: 1, quantity: 1 }]
+        })
+      });
+      assert.equal(r.status, 201);
+      const d = (await r.json()).data;
+      assert.ok(d.whatsapp_url.startsWith("https://wa.me/6282233097384?text="));
+      createdIds.push(d.order_id);
+    }
+
+    const doneOne = await fetch(`${baseUrl}/orders/${createdIds[0]}/status`, {
+      method: "PATCH",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ status: "Selesai" })
+    });
+    assert.equal(doneOne.status, 200);
+
+    const listRes = await fetch(`${baseUrl}/orders`, { headers: authHeaders() });
+    assert.equal(listRes.status, 200);
+    const allOrders = (await listRes.json()).data;
+    const stillPending = createdIds
+      .slice(1)
+      .map((id) => allOrders.find((o) => o.order_id === id))
+      .filter((o) => o && o.status === "Menunggu Konfirmasi");
+    assert.equal(stillPending.length, 4, "Remaining 4 queued orders must stay pending after completing 1 order");
+
+    // 3. TC027: Set an ingredient stock to 0 -> dependent menu becomes unavailable & offline POS rejects HTTP 400
+    const ingRes = await fetch(`${baseUrl}/ingredients`, { headers: authHeaders() });
+    const tehSosro = (await ingRes.json()).data.find((i) => i.name === "Teh Botol Sosro");
+    assert.ok(tehSosro, "Teh Botol Sosro should exist");
+    const prevStock = tehSosro.current_stock;
+
+    const zeroRes = await fetch(`${baseUrl}/ingredients/${tehSosro.id}/adjust`, {
+      method: "PATCH",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ new_stock: 0, reason: "QA TC027 cek stok habis 0" })
+    });
+    assert.equal(zeroRes.status, 200);
+
+    const menusAfter = (await (await fetch(`${baseUrl}/menus`)).json()).data;
+    const tehMenu = menusAfter.find((m) => m.name === "Teh Botol Sosro");
+    assert.ok(tehMenu);
+    assert.equal(tehMenu.max_servings_available, 0);
+    assert.equal(tehMenu.is_available, false);
+
+    const offlineBlocked = await fetch(`${baseUrl}/transactions/offline`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        payment_method: "tunai",
+        items: [{ menu_id: tehMenu.id, quantity: 1 }]
+      })
+    });
+    assert.equal(offlineBlocked.status, 400);
+
+    // Restore stock cleanly
+    await fetch(`${baseUrl}/ingredients/${tehSosro.id}/adjust`, {
+      method: "PATCH",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ new_stock: prevStock, reason: "Restore pasca QA TC027" })
+    });
+  });
 });
