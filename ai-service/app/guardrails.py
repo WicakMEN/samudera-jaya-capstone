@@ -2,12 +2,14 @@
 serangan prompt injection, chat pesanan pelanggan, serta kuantitas tidak valid.
 """
 
+import csv
 from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Tuple
 import joblib
 
 MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "intent_classifier.pkl"
+DATASET_PATH = Path(__file__).resolve().parent.parent / "data" / "restock_intent_dataset.csv"
 _cached_model = None
 
 _CUSTOMER_CHAT_STRICT_PATTERN = re.compile(
@@ -75,10 +77,73 @@ UNIT_LIMITS: Dict[str, Tuple[float, float]] = {
 DEFAULT_UNIT_LIMIT = (10_000.0, 2_000.0)
 
 
+def _fit_intent_model_in_memory():
+    """Fit winning TF-IDF (Word+Char Sublinear) + LinearSVC (Tuned) in memory when .pkl is absent
+    (e.g., Vercel serverless deployments where *.pkl binaries are gitignored).
+    """
+    if not DATASET_PATH.exists():
+        return None
+    try:
+        from sklearn.feature_extraction.text import TfidfVectorizer
+        from sklearn.pipeline import FeatureUnion, Pipeline
+        from sklearn.svm import LinearSVC
+
+        texts: List[str] = []
+        labels: List[str] = []
+        with DATASET_PATH.open("r", encoding="utf-8", newline="") as fp:
+            for row in csv.DictReader(fp):
+                txt = (row.get("text") or "").strip()
+                lbl = (row.get("intent") or "").strip()
+                if txt and lbl:
+                    texts.append(txt)
+                    labels.append(lbl)
+        if len(texts) < 10:
+            return None
+
+        pipeline = Pipeline(
+            [
+                (
+                    "features",
+                    FeatureUnion(
+                        [
+                            (
+                                "word",
+                                TfidfVectorizer(
+                                    ngram_range=(1, 2),
+                                    lowercase=True,
+                                    sublinear_tf=True,
+                                    token_pattern=r"(?u)\b\w+\b|\?",
+                                ),
+                            ),
+                            (
+                                "char",
+                                TfidfVectorizer(
+                                    analyzer="char_wb",
+                                    ngram_range=(3, 5),
+                                    lowercase=True,
+                                    sublinear_tf=True,
+                                ),
+                            ),
+                        ]
+                    ),
+                ),
+                ("clf", LinearSVC(C=1.0, random_state=42)),
+            ]
+        )
+        pipeline.fit(texts, labels)
+        return pipeline
+    except Exception:
+        return None
+
+
 def load_intent_model():
     global _cached_model
-    if _cached_model is None and MODEL_PATH.exists():
+    if _cached_model is not None:
+        return _cached_model
+    if MODEL_PATH.exists():
         _cached_model = joblib.load(MODEL_PATH)
+        return _cached_model
+    _cached_model = _fit_intent_model_in_memory()
     return _cached_model
 
 
