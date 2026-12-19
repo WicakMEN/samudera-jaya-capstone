@@ -6,15 +6,24 @@ import os
 from typing import List
 
 
+def _clean_key(raw: str) -> str:
+    val = str(raw or "").strip().strip('"').strip("'").strip("`").strip()
+    if "=" in val and val.upper().startswith("GEMINI_API_KEY"):
+        val = val.split("=", 1)[1].strip().strip('"').strip("'").strip("`").strip()
+    if not val or val.upper().startswith("KEY_"):
+        return ""
+    return val
+
+
 def get_gemini_api_keys() -> List[str]:
     """Mengembalikan daftar API key Gemini unik (tanpa duplikat, urutan terjaga)."""
     raw_pool = os.getenv("GEMINI_API_KEYS", "")
     raw_single = os.getenv("GEMINI_API_KEY", "")
     candidates = [
-        part.strip()
+        cleaned
         for chunk in (raw_single, raw_pool)
         for part in chunk.replace("\n", ",").replace(";", ",").split(",")
-        if part.strip()
+        if (cleaned := _clean_key(part))
     ]
     seen = set()
     keys: List[str] = []
