@@ -10,6 +10,7 @@ import time
 from typing import Any, Dict, List
 import httpx
 
+from app.gemini_keys import get_gemini_api_keys
 from app.nlp_extractor import get_known_ingredients_summary
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
@@ -221,6 +222,7 @@ async def _request_with_retry(
 
 
 async def _call_gemini_vision(image_bytes: bytes, mime_type: str, api_key: str) -> Dict[str, Any]:
+    keys = [k.strip() for k in (api_key if isinstance(api_key, (list, tuple)) else [api_key]) if str(k).strip()]
     model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     b64_data = base64.b64encode(image_bytes).decode("utf-8")
@@ -240,8 +242,20 @@ async def _call_gemini_vision(image_bytes: bytes, mime_type: str, api_key: str) 
             "responseSchema": RECEIPT_RESPONSE_SCHEMA,
         },
     }
-    headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
-    data = await _request_with_retry(url, headers=headers, payload=payload)
+    data = None
+    last_exc: Exception | None = None
+    for idx, key in enumerate(keys):
+        headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
+        try:
+            data = await _request_with_retry(url, headers=headers, payload=payload)
+            break
+        except (OCRRateLimitError, OCRUpstreamError) as exc:
+            last_exc = exc
+            if idx < len(keys) - 1:
+                continue
+            raise
+    if data is None:
+        raise last_exc or OCRUpstreamError("Gemini Vision gagal dihubungi.")
 
     candidates = data.get("candidates", [])
     if not candidates:
@@ -306,9 +320,10 @@ async def parse_receipt_image(image_bytes: bytes, mime_type: str = "image/jpeg")
             "Mode AI saat ini diatur ke 'local_only'. Ubah ke Auto/Gemini/Groq di Pengaturan AI untuk memindai foto nota."
         )
 
-    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    gemini_keys = get_gemini_api_keys()
+    gemini_key = gemini_keys[0] if gemini_keys else ""
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
-    if not gemini_key and not groq_key:
+    if not gemini_keys and not groq_key:
         raise OCRNotConfiguredError(
             "GEMINI_API_KEY (atau GROQ_API_KEY fallback) belum diisi untuk pemindaian foto nota."
         )
@@ -319,18 +334,18 @@ async def parse_receipt_image(image_bytes: bytes, mime_type: str = "image/jpeg")
         try:
             return await _call_groq_vision(image_bytes, clean_mime, groq_key)
         except (OCRRateLimitError, OCRUpstreamError) as primary_exc:
-            if gemini_key:
-                result = await _call_gemini_vision(image_bytes, clean_mime, gemini_key)
+            if gemini_keys:
+                result = await _call_gemini_vision(image_bytes, clean_mime, gemini_keys)
                 result["warnings"].append(f"Groq Vision dialihkan ke fallback Gemini Vision ({primary_exc}).")
                 return result
             raise
 
-    if pref == "gemini" and gemini_key:
-        return await _call_gemini_vision(image_bytes, clean_mime, gemini_key)
+    if pref == "gemini" and gemini_keys:
+        return await _call_gemini_vision(image_bytes, clean_mime, gemini_keys)
 
-    if gemini_key:
+    if gemini_keys:
         try:
-            return await _call_gemini_vision(image_bytes, clean_mime, gemini_key)
+            return await _call_gemini_vision(image_bytes, clean_mime, gemini_keys)
         except (OCRRateLimitError, OCRUpstreamError) as primary_exc:
             if groq_key:
                 result = await _call_groq_vision(image_bytes, clean_mime, groq_key)
@@ -366,38 +381,39 @@ async def parse_restock_text_with_llm(text: str) -> Dict[str, Any] | None:
     pref = os.getenv("AI_PROVIDER_PREFERENCE", "auto").strip().lower()
     if pref == "local_only":
         return None
-    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    gemini_keys = get_gemini_api_keys()
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
-    if not gemini_key and not groq_key:
+    if not gemini_keys and not groq_key:
         return None
 
     prompt = _build_text_extraction_prompt(text)
     order = ["groq", "gemini"] if pref == "groq" else (["gemini"] if pref == "gemini" else ["gemini", "groq"])
     for provider in order:
-        if provider == "gemini" and gemini_key:
-            try:
-                model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-                payload = {
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {
-                        "temperature": 0.0,
-                        "responseMimeType": "application/json",
-                        "responseSchema": RECEIPT_RESPONSE_SCHEMA,
-                    },
-                }
-                headers = {"x-goog-api-key": gemini_key, "Content-Type": "application/json"}
-                data = await _request_with_retry(url, headers=headers, payload=payload)
-                parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
-                raw_text = next(
-                    (p.get("text", "") for p in reversed(parts) if not p.get("thought") and p.get("text")),
-                    parts[0].get("text", "") if parts else "",
-                )
-                parsed = _parse_ocr_json(raw_text)
-                parsed["provider"] = "gemini_text"
-                return parsed
-            except (OCRRateLimitError, OCRUpstreamError):
-                continue
+        if provider == "gemini" and gemini_keys:
+            for gkey in gemini_keys:
+                try:
+                    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+                    payload = {
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {
+                            "temperature": 0.0,
+                            "responseMimeType": "application/json",
+                            "responseSchema": RECEIPT_RESPONSE_SCHEMA,
+                        },
+                    }
+                    headers = {"x-goog-api-key": gkey, "Content-Type": "application/json"}
+                    data = await _request_with_retry(url, headers=headers, payload=payload)
+                    parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
+                    raw_text = next(
+                        (p.get("text", "") for p in reversed(parts) if not p.get("thought") and p.get("text")),
+                        parts[0].get("text", "") if parts else "",
+                    )
+                    parsed = _parse_ocr_json(raw_text)
+                    parsed["provider"] = "gemini_text"
+                    return parsed
+                except (OCRRateLimitError, OCRUpstreamError):
+                    continue
 
         if provider == "groq" and groq_key:
             try:

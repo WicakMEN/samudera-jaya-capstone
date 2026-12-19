@@ -26,6 +26,7 @@ def _get_session_lock(session_id: str) -> asyncio.Lock:
 
 import httpx
 
+from app.gemini_keys import get_gemini_api_keys
 from app.guardrails import has_non_restock_pattern, load_intent_model, validate_restock_request
 from app.nlp_extractor import (
     INGREDIENT_ALIASES,
@@ -2051,9 +2052,9 @@ async def _call_chat_llm(
     pref = os.getenv("AI_PROVIDER_PREFERENCE", "auto").strip().lower()
     if pref == "local_only":
         return None
-    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    gemini_keys = get_gemini_api_keys()
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
-    if not gemini_key and not groq_key:
+    if not gemini_keys and not groq_key:
         return None
 
     inv_lines = [
@@ -2206,43 +2207,44 @@ async def _call_chat_llm(
 
     order = ["groq", "gemini"] if pref == "groq" else (["gemini"] if pref == "gemini" else ["gemini", "groq"])
     for provider in order:
-        if provider == "gemini" and gemini_key:
+        if provider == "gemini" and gemini_keys:
             primary_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
             gemini_models = list(
                 dict.fromkeys([primary_model, "gemini-3-flash-preview", "gemini-3.5-flash-lite"])
             )
-            for model in gemini_models:
-                try:
-                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-                    payload = {
-                        "contents": [{"parts": [{"text": system_prompt}]}],
-                        "generationConfig": {
-                            "temperature": 0.2 if wants_custom_export else 0.15,
-                            "maxOutputTokens": 4096 if wants_custom_export else 2048,
-                            "responseMimeType": "application/json",
-                            "responseSchema": CUSTOM_DOCUMENT_CHAT_SCHEMA if wants_custom_export else CHAT_RESPONSE_SCHEMA,
-                        },
-                    }
-                    headers = {"x-goog-api-key": gemini_key, "Content-Type": "application/json"}
-                    async with httpx.AsyncClient(timeout=18.0 if wants_custom_export else 14.0) as client:
-                        resp = await client.post(url, headers=headers, json=payload)
-                    if resp.status_code >= 400:
-                        if llm_meta is not None and resp.status_code in (429, 500, 502, 503, 504):
-                            llm_meta["transient_error"] = f"HTTP {resp.status_code} ({model})"
+            for gkey in gemini_keys:
+                for model in gemini_models:
+                    try:
+                        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+                        payload = {
+                            "contents": [{"parts": [{"text": system_prompt}]}],
+                            "generationConfig": {
+                                "temperature": 0.2 if wants_custom_export else 0.15,
+                                "maxOutputTokens": 4096 if wants_custom_export else 2048,
+                                "responseMimeType": "application/json",
+                                "responseSchema": CUSTOM_DOCUMENT_CHAT_SCHEMA if wants_custom_export else CHAT_RESPONSE_SCHEMA,
+                            },
+                        }
+                        headers = {"x-goog-api-key": gkey, "Content-Type": "application/json"}
+                        async with httpx.AsyncClient(timeout=18.0 if wants_custom_export else 14.0) as client:
+                            resp = await client.post(url, headers=headers, json=payload)
+                        if resp.status_code >= 400:
+                            if llm_meta is not None and resp.status_code in (429, 500, 502, 503, 504):
+                                llm_meta["transient_error"] = f"HTTP {resp.status_code} ({model})"
+                            continue
+                        data = resp.json()
+                        parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
+                        raw_text = next(
+                            (p.get("text", "") for p in reversed(parts) if not p.get("thought") and p.get("text")),
+                            parts[0].get("text", "") if parts else "",
+                        )
+                        parsed = json.loads(_strip_json_fences(raw_text))
+                        parsed["provider"] = f"gemini:{model}"
+                        return parsed
+                    except Exception as exc:
+                        if llm_meta is not None:
+                            llm_meta["transient_error"] = exc.__class__.__name__
                         continue
-                    data = resp.json()
-                    parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
-                    raw_text = next(
-                        (p.get("text", "") for p in reversed(parts) if not p.get("thought") and p.get("text")),
-                        parts[0].get("text", "") if parts else "",
-                    )
-                    parsed = json.loads(_strip_json_fences(raw_text))
-                    parsed["provider"] = f"gemini:{model}"
-                    return parsed
-                except Exception as exc:
-                    if llm_meta is not None:
-                        llm_meta["transient_error"] = exc.__class__.__name__
-                    continue
 
         if provider == "groq" and groq_key:
             try:

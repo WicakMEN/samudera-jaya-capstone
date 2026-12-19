@@ -15,6 +15,7 @@ import time
 
 import httpx
 from app.chat_service import process_chat_turn
+from app.gemini_keys import get_gemini_api_keys
 from app.guardrails import (
     has_non_restock_pattern,
     is_model_loaded,
@@ -99,7 +100,7 @@ def _error_response(
 
 
 def _detect_llm_provider() -> str:
-    has_gemini = bool(os.getenv("GEMINI_API_KEY", "").strip())
+    has_gemini = bool(get_gemini_api_keys())
     has_groq = bool(os.getenv("GROQ_API_KEY", "").strip())
     if has_gemini and has_groq:
         return "gemini+groq"
@@ -123,6 +124,7 @@ def _merge_warnings(*warning_lists: List[str]) -> List[str]:
 @app.get("/api/v1/ai/health")
 def health_check():
     settings = get_ai_settings()
+    gkeys = get_gemini_api_keys()
     return {
         "success": True,
         "message": "FastAPI AI Restock Service is running",
@@ -132,7 +134,8 @@ def health_check():
             "llm_provider": _detect_llm_provider(),
             "provider_preference": settings.get("provider_preference", "auto"),
             "gemini_model": settings.get("gemini_model", ""),
-            "has_gemini_key": settings.get("has_gemini_key", False),
+            "has_gemini_key": bool(gkeys),
+            "gemini_keys_count": len(gkeys),
             "has_groq_key": settings.get("has_groq_key", False),
             "has_indobart_url": bool(get_indobart_api_url()),
             "supported_ingredients_count": len(get_known_ingredients_summary()),

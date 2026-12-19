@@ -1,6 +1,6 @@
 """Layanan Speech-to-Text (STT) server-side sebagai fallback jika browser/webview
-tidak mendukung Web Speech API (mis. Electron/embedded browser atau Firefox).
-Mendukung Groq Whisper API dan Google Gemini Multimodal Audio.
+tidak mendukung Web Speech API (mis. Electron/embedded browser atau Firefox/Safari).
+Mendukung Groq Whisper API dan Google Gemini Multimodal Audio dengan failover multi-key.
 """
 
 import base64
@@ -9,17 +9,26 @@ from typing import Any, Dict
 
 import httpx
 
+from app.gemini_keys import get_gemini_api_keys
+
 MAX_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB
 ALLOWED_AUDIO_MIMES = {
     "audio/webm",
     "audio/ogg",
     "audio/mp4",
+    "audio/m4a",
+    "audio/x-m4a",
+    "audio/aac",
     "audio/mpeg",
     "audio/mp3",
     "audio/wav",
     "audio/x-wav",
+    "audio/flac",
     "video/webm",
+    "video/mp4",
 }
+
+_SILENCE_MARKERS = {"", "kosong", "[kosong]", "(kosong)", "-", "...", "tidak ada suara", "hening"}
 
 
 class AudioValidationError(ValueError):
@@ -41,8 +50,18 @@ def validate_audio_upload(audio_bytes: bytes, mime_type: str = "audio/webm") -> 
         raise AudioValidationError("Ukuran rekaman suara melebihi batas 10 MB.")
     clean_mime = (mime_type or "audio/webm").split(";")[0].strip().lower()
     if clean_mime not in ALLOWED_AUDIO_MIMES:
-        raise AudioValidationError("Format audio tidak didukung. Gunakan WebM, OGG, MP4, MP3, atau WAV.")
-    return "audio/webm" if clean_mime == "video/webm" else clean_mime
+        raise AudioValidationError(
+            "Format audio tidak didukung. Gunakan WebM, OGG, MP4, M4A, AAC, MP3, WAV, atau FLAC."
+        )
+    if clean_mime == "video/webm":
+        return "audio/webm"
+    if clean_mime in ("video/mp4", "audio/m4a", "audio/x-m4a"):
+        return "audio/mp4"
+    if clean_mime == "audio/x-wav":
+        return "audio/wav"
+    if clean_mime == "audio/mp3":
+        return "audio/mpeg"
+    return clean_mime
 
 
 def _mime_to_ext(mime_type: str) -> str:
@@ -50,10 +69,10 @@ def _mime_to_ext(mime_type: str) -> str:
         "audio/webm": "webm",
         "audio/ogg": "ogg",
         "audio/mp4": "mp4",
+        "audio/aac": "aac",
         "audio/mpeg": "mp3",
-        "audio/mp3": "mp3",
         "audio/wav": "wav",
-        "audio/x-wav": "wav",
+        "audio/flac": "flac",
     }
     return mapping.get(mime_type, "webm")
 
@@ -80,7 +99,7 @@ async def _transcribe_with_groq(audio_bytes: bytes, mime_type: str, api_key: str
     return {"text": text, "provider": "groq_whisper"}
 
 
-async def _transcribe_with_gemini(audio_bytes: bytes, mime_type: str, api_key: str) -> Dict[str, Any]:
+async def _transcribe_with_gemini_key(audio_bytes: bytes, mime_type: str, api_key: str) -> Dict[str, Any]:
     model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     b64_data = base64.b64encode(audio_bytes).decode("utf-8")
@@ -91,8 +110,10 @@ async def _transcribe_with_gemini(audio_bytes: bytes, mime_type: str, api_key: s
                 "parts": [
                     {
                         "text": (
-                            "Transkripsikan rekaman suara belanja bahan baku kuliner bahasa Indonesia ini "
-                            "secara persis menjadi teks satu baris tanpa komentar atau format tambahan."
+                            "Transkripsikan ucapan manusia di rekaman audio bahasa Indonesia/Sunda ini "
+                            "secara persis menjadi teks satu baris tanpa komentar atau format tambahan. "
+                            "JANGAN mengarang atau menebak kata. Jika rekaman hening, hanya suara bising, "
+                            "atau tidak ada ucapan yang jelas, balas tepat satu kata: KOSONG"
                         )
                     },
                     {"inline_data": {"mime_type": mime_type, "data": b64_data}},
@@ -114,16 +135,29 @@ async def _transcribe_with_gemini(audio_bytes: bytes, mime_type: str, api_key: s
         parts[0].get("text", "") if parts else "",
     )
     text = str(raw_text).strip()
-    if not text:
-        raise STTUpstreamError("Rekaman suara tidak menghasilkan teks.")
+    if text.lower().strip(".!,") in _SILENCE_MARKERS:
+        raise AudioValidationError("Suara tidak terdengar jelas. Dekatkan mikrofon lalu coba ucapkan lagi.")
     return {"text": text, "provider": "gemini_audio"}
+
+
+async def _transcribe_with_gemini(audio_bytes: bytes, mime_type: str, gemini_keys) -> Dict[str, Any]:
+    last_exc: Exception | None = None
+    for api_key in gemini_keys:
+        try:
+            return await _transcribe_with_gemini_key(audio_bytes, mime_type, api_key)
+        except AudioValidationError:
+            raise
+        except (STTUpstreamError, httpx.HTTPError) as exc:
+            last_exc = exc
+            continue
+    raise STTUpstreamError(str(last_exc) if last_exc else "Gagal mentranskripsikan suara via Gemini Audio.")
 
 
 async def transcribe_audio(audio_bytes: bytes, mime_type: str = "audio/webm") -> Dict[str, Any]:
     clean_mime = validate_audio_upload(audio_bytes, mime_type)
     preference = os.getenv("AI_PROVIDER_PREFERENCE", "auto").strip().lower() or "auto"
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
-    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    gemini_keys = get_gemini_api_keys()
 
     if preference == "local_only":
         raise STTNotConfiguredError(
@@ -131,16 +165,16 @@ async def transcribe_audio(audio_bytes: bytes, mime_type: str = "audio/webm") ->
         )
 
     if preference == "gemini":
-        if not gemini_key:
+        if not gemini_keys:
             raise STTNotConfiguredError("Provider STT disetel ke Gemini, namun GEMINI_API_KEY belum diisi.")
-        return await _transcribe_with_gemini(audio_bytes, clean_mime, gemini_key)
+        return await _transcribe_with_gemini(audio_bytes, clean_mime, gemini_keys)
 
     if preference == "groq":
         if not groq_key:
             raise STTNotConfiguredError("Provider STT disetel ke Groq, namun GROQ_API_KEY belum diisi.")
         return await _transcribe_with_groq(audio_bytes, clean_mime, groq_key)
 
-    if not groq_key and not gemini_key:
+    if not groq_key and not gemini_keys:
         raise STTNotConfiguredError(
             "GROQ_API_KEY atau GEMINI_API_KEY belum diisi di ai-service/.env untuk transkripsi suara server-side."
         )
@@ -149,8 +183,8 @@ async def transcribe_audio(audio_bytes: bytes, mime_type: str = "audio/webm") ->
         try:
             return await _transcribe_with_groq(audio_bytes, clean_mime, groq_key)
         except STTUpstreamError:
-            if gemini_key:
-                return await _transcribe_with_gemini(audio_bytes, clean_mime, gemini_key)
+            if gemini_keys:
+                return await _transcribe_with_gemini(audio_bytes, clean_mime, gemini_keys)
             raise
 
-    return await _transcribe_with_gemini(audio_bytes, clean_mime, gemini_key)
+    return await _transcribe_with_gemini(audio_bytes, clean_mime, gemini_keys)
