@@ -26,7 +26,7 @@ Repositori *monorepo* proyek Capstone **Asah 2026 led by Dicoding supported by G
 - **AI Service FastAPI (Swagger `/docs`):** https://samudera-jaya-capstone.vercel.app/docs
 - **Video Presentasi & Demo 1080p:** https://youtu.be/hlB7iqXtx-0
 - **Slide Presentasi (Canva):** https://canva.link/10q938o4csea3sl
-- **QA Test Log Tim (27 Skenario Black-Box + Improvement):** https://docs.google.com/spreadsheets/d/1fTvrF4dzt2POYiLIvwJv-ozX4AU0QaBEgOkBDuSRHec/edit?usp=drivesdk
+- **QA Test Log Tim (31/31 Skenario Black-Box PASS + 2 Improvement):** https://docs.google.com/spreadsheets/d/1fTvrF4dzt2POYiLIvwJv-ozX4AU0QaBEgOkBDuSRHec/edit?usp=drivesdk
 
 ### Dokumentasi Referensi Repositori
 - **[docs/GUIDE_BOOK_SAMUDERA_JAYA_A26-CS098.pdf](./docs/GUIDE_BOOK_SAMUDERA_JAYA_A26-CS098.pdf):** Panduan lengkap penggunaan Web Katalog, Dashboard Kasir/Inventaris/ROP, dan Asisten AI Cerdas (12 halaman bergambar).
