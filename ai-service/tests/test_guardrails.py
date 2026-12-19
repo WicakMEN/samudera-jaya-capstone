@@ -443,7 +443,7 @@ def test_chat_clarification_memory_inventory_and_guardrails():
         r = client.delete(f"/api/v1/ai/chat/{sid}")
         assert r.status_code == 200
 
-        # 2. Inventory awareness query
+        # 2. Inventory awareness query (termasuk imbuhan bahasa santai "-nya" & sapaan awal)
         r = client.post(
             "/api/v1/ai/chat",
             json={"session_id": sid, "message": "stok apa yang menipis hari ini?", "inventory_context": inv_ctx},
@@ -452,6 +452,26 @@ def test_chat_clarification_memory_inventory_and_guardrails():
         data = r.json()["data"]
         assert data["intent"] == "inventory_query"
         assert "Mie Basah" in data["reply"]
+
+        for natural_q in [
+            "Halo coba cek stoknya",
+            "hai min liat bahannya dong",
+            "halo cek omzetnya hari ini",
+        ]:
+            rn = client.post(
+                "/api/v1/ai/chat",
+                json={"session_id": sid, "message": natural_q, "inventory_context": inv_ctx},
+            )
+            assert rn.status_code == 200, f"Gagal pada '{natural_q}': {rn.text}"
+            assert rn.json()["data"]["intent"] == "inventory_query", rn.json()["data"]
+
+        # Pastikan sapaan yang disisipi pertanyaan di luar konteks tetap diblokir 422
+        r_halo_block = client.post(
+            "/api/v1/ai/chat",
+            json={"session_id": sid, "message": "halo siapa presiden indonesia sekarang?", "inventory_context": inv_ctx},
+        )
+        assert r_halo_block.status_code == 422, r_halo_block.text
+        assert r_halo_block.json()["error"]["code"] == "OUT_OF_CONTEXT_OR_INVALID"
 
         # 3. Missing quantity -> proactive clarification
         r = client.post(
@@ -585,6 +605,22 @@ def test_ai_logs_and_settings_endpoints():
         assert rclear.status_code == 200
         assert rclear.json()["data"]["has_gemini_key"] is False
         assert rclear.json()["data"]["gemini_key_masked"] == ""
+
+    # Pool GEMINI_API_KEYS tetap terdeteksi meski GEMINI_API_KEY kosong, dan placeholder KEY_* diabaikan
+    with _temp_env(GEMINI_API_KEY=None, GEMINI_API_KEYS="AQ.PoolKeyAlpha111,AQ.PoolKeyBeta222"):
+        rget = client.get("/api/v1/ai/settings")
+        assert rget.status_code == 200
+        pdata = rget.json()["data"]
+        assert pdata["has_gemini_key"] is True
+        assert pdata["gemini_keys_count"] == 2
+        assert pdata["gemini_key_masked"] == "AQ.P••••a111"
+
+    with _temp_env(GEMINI_API_KEY="KEY_1", GEMINI_API_KEYS="KEY_1,KEY_2,KEY_3"):
+        rbad = client.get("/api/v1/ai/settings")
+        assert rbad.status_code == 200
+        bdata = rbad.json()["data"]
+        assert bdata["has_gemini_key"] is False
+        assert bdata["gemini_keys_count"] == 0
 
 
 def test_chat_operational_menu_and_report_commands():

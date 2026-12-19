@@ -332,20 +332,22 @@ CUSTOM_DOCUMENT_CHAT_SCHEMA: Dict[str, Any] = {
 }
 
 _INVENTORY_QUERY_RE = re.compile(
-    r"\b(?:stok|sisa|rop|menipis|habis|kritis|kurang|perlu\s+beli|rekomendasi|riwayat|mutasi|log|"
-    r"ringkasan|cek\s+(?:stok|bahan|gudang|inventaris)|apa\s+(?:aja|saja)\s+yang\s+(?:kurang|menipis|habis|perlu))\b",
+    r"\b(?:(?:stok|sisa|rop|rekomendasi|riwayat|mutasi|log|ringkasan|bahan|gudang|inventaris)(?:nya|ku)?|"
+    r"menipis|habis|kritis|kurang|perlu\s+beli|"
+    r"(?:cek|lihat|liat|pantau|intip)\s+(?:stok|bahan|gudang|inventaris|sisa)(?:nya|ku)?|"
+    r"apa\s+(?:aja|saja)\s+yang\s+(?:kurang|menipis|habis|perlu))\b",
     re.IGNORECASE,
 )
 _STORE_ANALYTICS_OR_MENU_QUERY_RE = re.compile(
-    r"\b(?:daftar\s+menu|katalog\s+menu|list\s+menu|semua\s+menu|menu\s+apa\s+(?:aja|saja)|harga\s+menu|"
-    r"daftar\s+promo|semua\s+promo|promo\s+apa\s+(?:aja|saja)|iklan\s+aktif|"
+    r"\b(?:daftar\s+menu(?:nya)?|katalog\s+menu(?:nya)?|list\s+menu(?:nya)?|semua\s+menu|menu\s+apa\s+(?:aja|saja)|harga\s+menu(?:nya)?|"
+    r"daftar\s+promo(?:nya)?|semua\s+promo|promo\s+apa\s+(?:aja|saja)|iklan\s+aktif|"
     r"menu\s+(?:terlaris|paling\s+laku|paling\s+sepi|sepi|kurang\s+laku|belum\s+laku|yang\s+terjual|yang\s+laku)|"
     r"paling\s+(?:laku|laris|sepi)|kurang\s+laku|belum\s+laku|terlaris|"
     r"terjual|laku\s+(?:hari\s+ini|kemarin|minggu|bulan)|"
     r"pesanan\s+(?:hari\s+ini|kemarin|masuk|pending|menunggu|pre-?order|belum\s+selesai)|"
     r"order(?:an)?\s+(?:hari\s+ini|kemarin|masuk|pending|menunggu|pre-?order)|"
-    r"pre-?order|antrean|resep\s+menu|komposisi|butuh\s+bahan|kebutuhan\s+bahan|"
-    r"omzet|pendapatan|penjualan|analitik|performa|evaluasi|bandingkan|perbandingan|laporan\s+singkat)\b",
+    r"pre-?order|antrean(?:nya)?|resep\s+menu(?:nya)?|komposisi(?:nya)?|butuh\s+bahan|kebutuhan\s+bahan|"
+    r"(?:omzet|pendapatan|penjualan|analitik|performa|evaluasi)(?:nya|ku)?|bandingkan|perbandingan|laporan\s+singkat)\b",
     re.IGNORECASE,
 )
 _SALES_QUERY_QUESTION_RE = re.compile(
@@ -1879,7 +1881,7 @@ def _format_local_inventory_reply(store_ctx: Dict[str, Any], user_text: str) -> 
 
     # 3. Pertanyaan menu terjual / penjualan HARI INI atau KEMARIN
     if re.search(r"\b(?:hari\s+ini|kemarin|terjual|laku)\b", user_text, re.IGNORECASE) and not re.search(
-        r"\b(?:stok|menipis|habis|rop)\b", user_text, re.IGNORECASE
+        r"\b(?:stok|bahan|menipis|habis|rop)(?:nya|ku)?\b", user_text, re.IGNORECASE
     ):
         ask_yesterday = bool(re.search(r"\bkemarin\b", user_text, re.IGNORECASE)) and not bool(
             re.search(r"\bhari\s+ini\b", user_text, re.IGNORECASE)
@@ -1948,7 +1950,7 @@ def _format_local_inventory_reply(store_ctx: Dict[str, Any], user_text: str) -> 
         lines.append("\nAnda bisa minta saya mengubah harga, menambah menu, ganti foto, atau cetak PDF daftar menu ini.")
         return "\n".join(lines)
 
-    if re.search(r"\b(?:omzet|pendapatan|penjualan|terlaris|analitik|performa|evaluasi)\b", user_text, re.IGNORECASE) and ana:
+    if re.search(r"\b(?:omzet|pendapatan|penjualan|terlaris|analitik|performa|evaluasi)(?:nya|ku)?\b", user_text, re.IGNORECASE) and ana:
         rev = int(ana.get("total_revenue") or 0)
         orders = int(ana.get("total_orders") or 0)
         aov = int(ana.get("avg_order_value") or 0)
@@ -1965,7 +1967,7 @@ def _format_local_inventory_reply(store_ctx: Dict[str, Any], user_text: str) -> 
         lines.append("\nIngin saya buatkan laporan PDF analitik kustom atau daftar belanja yang kurang?")
         return "\n".join(lines)
 
-    if re.search(r"\b(?:riwayat|mutasi|log|keluar|masuk)\b", user_text, re.IGNORECASE):
+    if re.search(r"\b(?:riwayat|mutasi|log)(?:nya|ku)?\b|\b(?:keluar|masuk)\b", user_text, re.IGNORECASE):
         if logs:
             lines = ["Berikut mutasi stok terbaru di Samudera Jaya:"]
             for l in logs[:5]:

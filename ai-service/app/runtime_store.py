@@ -7,6 +7,8 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, Dict, List, Optional
 
+from app.gemini_keys import get_gemini_api_keys
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 ENV_PATH = BASE_DIR / ".env"
 DATA_DIR = Path("/tmp/samudera-jaya-ai-data") if os.getenv("VERCEL") else (BASE_DIR / "data")
@@ -45,7 +47,8 @@ def _mask_key(raw: str) -> str:
 
 
 def get_ai_settings() -> Dict[str, Any]:
-    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    gemini_keys = get_gemini_api_keys()
+    gemini_key = gemini_keys[0] if gemini_keys else ""
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
     pref = os.getenv("AI_PROVIDER_PREFERENCE", "auto").strip().lower()
     if pref not in PROVIDER_PREFERENCES:
@@ -60,6 +63,7 @@ def get_ai_settings() -> Dict[str, Any]:
         or GROQ_TEXT_MODEL_OPTIONS[0],
         "ocr_min_interval_seconds": float(os.getenv("OCR_MIN_INTERVAL_SECONDS", "0.5") or "0.5"),
         "has_gemini_key": bool(gemini_key),
+        "gemini_keys_count": len(gemini_keys),
         "has_groq_key": bool(groq_key),
         "gemini_key_masked": _mask_key(gemini_key),
         "groq_key_masked": _mask_key(groq_key),

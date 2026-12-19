@@ -582,7 +582,8 @@ async def test_ai_connection():
     t0 = time.perf_counter()
     settings = get_ai_settings()
     preference = str(settings.get("provider_preference") or "auto").lower()
-    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    gemini_keys = get_gemini_api_keys()
+    gemini_key = gemini_keys[0] if gemini_keys else ""
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
     gemini_model = str(settings.get("gemini_model") or "gemini-3.5-flash-lite").strip()
     groq_model = str(settings.get("groq_text_model") or "llama-3.3-70b-versatile").strip()
@@ -617,7 +618,7 @@ async def test_ai_connection():
                 "model": gemini_model,
                 "ok": False,
                 "status_code": 400,
-                "message": "GEMINI_API_KEY belum diisi.",
+                "message": "GEMINI_API_KEY / GEMINI_API_KEYS belum diisi.",
             })
         elif test_gemini and gemini_key:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent"
